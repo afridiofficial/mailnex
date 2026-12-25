@@ -75,8 +75,9 @@ test("preview == scheduler: identical inputs give identical plans (one planSends
 
 test("Redis slot reservation races: exactly cap winners, one spacing winner, idempotent", async (t) => {
   const { default: IORedis } = await import("ioredis");
-  const redis = new IORedis(process.env.REDIS_URL ?? "redis://127.0.0.1:56379", { maxRetriesPerRequest: 1, lazyConnect: true });
-  try { await redis.connect(); } catch { t.skip("Redis not running in this environment"); return; }
+  const redis = new IORedis(process.env.REDIS_URL ?? "redis://127.0.0.1:56379", { maxRetriesPerRequest: 1, lazyConnect: true, retryStrategy: () => null, enableOfflineQueue: false });
+  redis.on("error", () => {});
+  try { await redis.connect(); } catch { redis.disconnect(); t.skip("Redis not running in this environment"); return; }
   const prefix = `test:${Date.now()}:`;
   try {
     const capRace = await Promise.all(Array.from({ length: 20 }, (_, i) =>

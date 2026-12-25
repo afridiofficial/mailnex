@@ -98,7 +98,7 @@ test("reply draft + audit + report: invented content rejected, template stands",
     { runtime: runtime(), retries: 0, fetchFn: fetchReturning(JSON.stringify({
       subject: "Re: price", body: "Hi Jo, it is only $299 and brands double revenue. Reply stop to opt out.", claimTrace: [] })) as any });
   assert.equal(price.meta.code, "AI_OUTPUT_REJECTED"); assert.ok(!price.draft.body.includes("$299"));
-  assert.equal(price.needsthe owner, true);
+  assert.equal(price.needsOwner, true);
 
   const audit: any = { url: "https://glow.test", platform: "shopify",
     observations: [{ id: "tracking.meta.pixel", label: "Meta pixel", observed: true, confidence: 0.95, evidence: "Found fbq init" }] };

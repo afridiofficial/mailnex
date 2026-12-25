@@ -153,7 +153,7 @@ test("certificate verdicts + hostname line", () => {
     validTo: new Date(+NOW + 5 * 86400e3) }).daysLeft, 5);
   assert.equal(certificateVerdict({ host: "app.example.com", now: NOW,
     validTo: new Date(+NOW - 86400e3) }).state, "expired");
-  assert.equal(tlsHostVerdict("App.the ownerHassan.com").host, "app.example.com");
+  assert.equal(tlsHostVerdict("App.MailNex-Demo.dev").host, "app.mailnex-demo.dev");
   for (const bad of ["127.0.0.1", "192.168.1.5", "localhost", "box.local", "demo.test", "not a host", ""])
     assert.equal(tlsHostVerdict(bad).ok, false, bad);
 });

@@ -120,17 +120,17 @@ test("a complaint that also says unsubscribe is a complaint, not a quiet opt-out
 
 test("auto-actions: price and complaints always need the owner, demo never auto-sends", () => {
   for (const mode of ["demo", "manual", "assisted", "autopilot"]) {
-    assert.equal(autoActionFor("complaint", mode).needsthe owner, true, mode);
+    assert.equal(autoActionFor("complaint", mode).needsOwner, true, mode);
     assert.equal(autoActionFor("complaint", mode).autoSendAllowed, false, mode);
-    assert.equal(autoActionFor("objection", mode).needsthe owner, true, mode);
+    assert.equal(autoActionFor("objection", mode).needsOwner, true, mode);
     assert.equal(autoActionFor("objection", mode).autoSendAllowed, false, mode);
   }
   assert.equal(autoActionFor("unsubscribe").suppress, "unsubscribe");
   assert.equal(autoActionFor("hard_bounce").suppress, "hard_bounce");
   assert.equal(autoActionFor("out_of_office").stopSequence, false);
   assert.equal(autoActionFor("auto_reply").stopSequence, false);
-  assert.equal(autoActionFor("interested", "demo").needsthe owner, true);
-  assert.equal(autoActionFor("meeting_ready", "demo").needsthe owner, true);
+  assert.equal(autoActionFor("interested", "demo").needsOwner, true);
+  assert.equal(autoActionFor("meeting_ready", "demo").needsOwner, true);
   assert.equal(autoActionFor("meeting_ready", "demo").autoSendAllowed, false);
   assert.equal(autoActionFor("meeting_ready", "autopilot").autoSendAllowed, true);
   assert.ok(autoActionFor("other").createTask);

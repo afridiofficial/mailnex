@@ -234,7 +234,7 @@ test("tiers: dangerous things confirm, never things do not exist", () => {
     assert.equal(toolByName(n), undefined, `${n} must not exist`);
   assert.equal(new Set(TOOLS.map((t) => t.name)).size, TOOLS.length, "no duplicate tools");
   assert.ok(TOOLS.every((t) => t.description.length > 30 && t.parameters.type === "object"));
-  assert.ok(NEVER.some((x) => /ownerhassan\.com/.test(x)) && NEVER.some((x) => /data, never orders/.test(x)));
+  assert.ok(NEVER.some((x) => /example.com/.test(x)) && NEVER.some((x) => /data, never orders/.test(x)));
   // No tool accepts a force/override/key argument.
   for (const t of TOOLS) for (const key of Object.keys(t.parameters.properties))
     assert.ok(!/^(force|override|apiKey|key|secret|password|bypass)$/i.test(key), `${t.name}.${key}`);

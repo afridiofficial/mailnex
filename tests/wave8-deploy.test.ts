@@ -13,8 +13,8 @@ import { canSend, finalCheck, type GateContext } from "../packages/core/src/gate
 import { getSender, transactionalStatus } from "../packages/email/src/index.ts";
 import { hashOwnerPassword, ownerInitValues, passwordProblem } from "../packages/db/src/init-owner.ts";
 
-const WEB = "https://app.example.com";
-const TRACKING = "https://t.example.com";
+const WEB = "https://app.mailnex-demo.dev";
+const TRACKING = "https://t.mailnex-demo.dev";
 
 // --- 1. Public mail URLs --------------------------------------------------------
 
@@ -88,7 +88,7 @@ test("pilot: tracking alone is not enough, web alone is; settings and PUBLIC_URL
     { trackingBaseUrl: TRACKING, webBaseUrl: WEB }, {});
   assert.equal(settings.base, TRACKING); assert.equal(settings.webBase, WEB);
   // env is a deployment fact and beats settings
-  const both = resolveMailPublicBase("pilot", { webBaseUrl: "https://old.example.com" }, { WEB_BASE_URL: WEB });
+  const both = resolveMailPublicBase("pilot", { webBaseUrl: "https://old.mailnex-demo.dev" }, { WEB_BASE_URL: WEB });
   assert.equal(both.webBase, WEB);
 });
 
