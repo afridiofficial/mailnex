@@ -1,0 +1,56 @@
+// v5 screenshots. Demo tokens are minted in-process and NEVER printed;
+// URLs are not logged for token pages. Real demo data only.
+import puppeteer from "puppeteer-core"; import fs from "node:fs"; import crypto from "node:crypto";
+import {execSync} from "node:child_process"; import pg from "pg";
+const root=new URL("..",import.meta.url).pathname, out=root+"docs/screenshots/v5";
+const only=process.argv[2]?new Set(process.argv[2].split(",")):null;
+const exe=execSync(`find ${root}.local/browsers -name chrome-headless-shell -type f | head -1`).toString().trim();
+const pw=fs.readFileSync(root+".local/demo-password.txt","utf8").trim();
+const login=await (await fetch("http://127.0.0.1:54000/api/auth/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({password:pw})})).json();
+if(!login.token) throw new Error("login failed");
+const H={cookie:`ces_session=${login.token}`,"content-type":"application/json"};
+const camps=await (await fetch("http://127.0.0.1:54000/api/campaigns",{headers:H})).json();
+const camp=(Array.isArray(camps)?camps:camps.campaigns).find(c=>/tracking pilot demo/.test(c.name))||(Array.isArray(camps)?camps:camps.campaigns)[0];
+const audit=await (await fetch("http://127.0.0.1:54000/api/demo/audit-token",{method:"POST",headers:H,body:"{}"})).json();
+// unsubscribe token: hashed in DB, raw value lives only in this process
+const raw=crypto.randomBytes(24).toString("base64url");
+const c=new pg.Client({host:"127.0.0.1",port:55432,user:"mailnex",database:"mailnex"}); await c.connect();
+await c.query("insert into public_tokens (kind,token_hash,email) values ('unsubscribe',$1,'founder@demo-brand.test')",
+  [crypto.createHash("sha256").update(raw).digest("hex")]); await c.end();
+fs.mkdirSync(out,{recursive:true});
+const b=await puppeteer.launch({executablePath:exe,args:["--no-sandbox","--disable-dev-shm-usage","--disable-gpu"]});
+const page=await b.newPage(); await page.setViewport({width:1440,height:1100});
+const errors=[]; page.on("console",m=>{if(m.type()==="error"&&!/Failed to load resource/.test(m.text()))errors.push(m.text().slice(0,160))});
+page.on("pageerror",e=>errors.push(String(e).slice(0,160))); page.on("dialog",d=>d.accept());
+await page.setCookie({name:"ces_session",value:login.token,url:"http://127.0.0.1:53000/"});
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function shot(name,path,o={}){ if(only&&!only.has(name))return;
+  await page.goto("http://127.0.0.1:53000"+path,{waitUntil:"networkidle0",timeout:30000}).catch(()=>{});
+  await wait(1500); if(o.act)await o.act();
+  await page.evaluate(()=>{document.documentElement.style.scrollBehavior="auto";});
+  if(o.to)await page.evaluate(s=>document.querySelector(s)?.scrollIntoView({block:"start"}),o.to);
+  if(o.by)await page.evaluate(n=>window.scrollBy(0,n),o.by);
+  await wait(400); await page.screenshot({path:`${out}/${name}.png`}); console.log(name); }
+const click=t=>page.evaluate(t=>{const e=[...document.querySelectorAll("button,a")].find(x=>x.innerText.includes(t));e?.click();},t);
+const B=`/campaigns/builder?id=${camp.id}`;
+await shot("01-campaign-builder",B,{to:"#segment",by:-70});
+await shot("02-sequence-editor",B,{to:"#sequence",by:-70});
+await shot("03-sample-draft",B,{act:async()=>{await click("Write a sample draft");await wait(2600);},to:"#sample",by:-70});
+await shot("04-launch-checklist",B,{to:"#checklist",by:-70});
+await shot("05-settings-offer","/settings",{to:"#offer",by:-70});
+await shot("06-settings-booking","/settings",{to:"#booking",by:-70});
+await shot("07-settings-ai-evals","/settings",{to:"#evals",by:-70});
+await shot("08-mailbox-connect-dns","/mailboxes",{act:async()=>{await click("DNS + ramp");await wait(1600);},to:"#dns",by:-70});
+await shot("09-inbox-reply","/inbox",{act:async()=>{await page.evaluate(()=>document.querySelector('.thread-list .card')?.click());await wait(1500);await click("Draft a reply");await wait(2200);},to:"#reply",by:-260});
+await shot("10-review-bulk","/review");
+if(audit.url) await shot("11-audit-public",audit.url);
+await shot("12-unsubscribe",`/u/${raw}`);
+await shot("13-pilot-wizard",`/pilot?campaignId=${camp.id}`);
+await shot("14-dashboard","/");
+await shot("15-agent","/agent");
+await shot("16-campaigns","/campaigns");
+await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
+await shot("17-mobile-builder",B);
+await shot("18-mobile-agent","/agent");
+await b.close();
+console.log(errors.length?("CONSOLE ERRORS: "+[...new Set(errors)].join(" | ")):"no console errors");
