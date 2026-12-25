@@ -1,0 +1,53 @@
+# MailNex Dokploy blueprint.
+# Dokploy generates the domain and passwords below, wires the domain to the
+# web service (container port 53000, HTTPS via Let's Encrypt), and passes
+# the environment variables to docker-compose.yml in this folder.
+#
+# After the first deploy:
+#   1. Point your real DNS at this server, change the generated domain to
+#      your hostname (e.g. app.example.com) and set APP_DOMAIN to match.
+#   2. Set the owner password and enable 2FA (docs/deployment.md).
+#   3. Stay in demo mode (SENDING_MODE=demo) until you have reviewed the
+#      pilot checklist. Nothing here enables real sending.
+#
+# Password note: MYSQL_PASSWORD / REDIS_PASSWORD are embedded in
+# DATABASE_URL / REDIS_URL. If a generated password ever contains
+# characters that break a URL (such as @ : / ? #), replace it with a hex
+# value from `openssl rand -hex 24` before the first deploy. Changing
+# MYSQL_PASSWORD after MySQL has initialized its volume does NOT change
+# the database password - see docs/deployment.md.
+
+[variables]
+main_domain = "${domain}"
+mysql_password = "${password:32}"
+mysql_root_password = "${password:32}"
+redis_password = "${password:32}"
+app_secret = "${password:48}"
+mailbox_encryption_key = "${password:48}"
+
+[config]
+[[config.domains]]
+serviceName = "web"
+port = 53000
+host = "${main_domain}"
+https = true
+certificateType = "letsencrypt"
+
+[[config.env]]
+APP_DOMAIN = "${main_domain}"
+# Optional: subdomain of your outreach domain for open/click tracking,
+# e.g. t.example.com. Leave empty to use APP_DOMAIN. If you set it, also
+# add that domain to the api service (port 54000) in Dokploy - and read
+# the tracking-proxy warning in docs/deployment.md first.
+TRACKING_DOMAIN = ""
+MYSQL_PASSWORD = "${mysql_password}"
+MYSQL_ROOT_PASSWORD = "${mysql_root_password}"
+REDIS_PASSWORD = "${redis_password}"
+APP_SECRET = "${app_secret}"
+MAILBOX_ENCRYPTION_KEY = "${mailbox_encryption_key}"
+# Demo-safe defaults. Do not change these to pilot/live + true until the
+# pilot checklist, DNS checks, 2FA and a tested backup are done.
+SENDING_MODE = "demo"
+EXTERNAL_SENDING_ENABLED = "false"
+MAILNEX_IMAGE = "ghcr.io/afridiofficial/mailnex:v0.11.0"
+TZ = "UTC"

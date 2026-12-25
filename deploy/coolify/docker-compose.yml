@@ -1,0 +1,297 @@
+# MailNex on Coolify — copy-paste Docker Compose resource.
+#
+# MailNex is not in Coolify's one-click catalog (the catalog requires
+# 1,000 GitHub stars and template contributions are paused), so deploy it
+# as a regular Docker Compose resource:
+#
+#   1. Coolify -> New Resource -> Docker Compose -> paste this file.
+#   2. Set every required environment variable in Coolify's UI (see the
+#      list in docs/deployment.md). Generate secrets locally, e.g.
+#      `openssl rand -hex 32`. Use hex/alphanumeric passwords: they are
+#      embedded in DATABASE_URL / REDIS_URL.
+#   3. Assign your domain to the `web` service, port 53000, and set
+#      APP_DOMAIN to exactly that hostname (no https://). Coolify's proxy
+#      terminates TLS; there is deliberately no Caddy service here.
+#   4. Deploy, wait for mysql/redis/api/web to report healthy, then set
+#      the owner password (docs/deployment.md) and enable 2FA.
+#
+# Demo-safe by default: SENDING_MODE=demo, external sending off, demo mail
+# caught by the internal Mailpit service. MySQL and Redis publish no host
+# ports. Full guide: docs/deployment.md (Coolify section).
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: mailnex
+      MYSQL_USER: mailnex
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      TZ: ${TZ:-UTC}
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --max-connections=30
+      --innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-128M}
+    # No host ports, ever. Reachable only on the internal network below.
+    volumes:
+      - mysqldata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 30s
+    mem_limit: ${MYSQL_MEM:-768m}
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+    networks: [mailnex]
+
+  redis:
+    image: redis:7.4-alpine
+    # Password via environment, expanded inside the container, so it does
+    # not appear in `docker compose config` output.
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
+    command: >
+      sh -c 'exec redis-server --appendonly yes --maxmemory 128mb
+      --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
+      --protected-mode yes'
+    # No host ports, ever.
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    mem_limit: ${REDIS_MEM:-192m}
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+    networks: [mailnex]
+
+  mailpit:
+    # Demo mail catcher. Internal only, no host port: Mailpit has no login
+    # and displays every email body. While SENDING_MODE=demo all mail lands
+    # here instead of leaving the server. Remove this service only after
+    # you have deliberately moved to pilot/live with real mailboxes.
+    image: axllent/mailpit:v1.27
+    volumes:
+      - mailpitdata:/data
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_DISABLE_VERSION_CHECK: "1"
+    mem_limit: ${MAILPIT_MEM:-128m}
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+    networks: [mailnex]
+
+  api:
+    image: ${MAILNEX_IMAGE:-ghcr.io/afridiofficial/mailnex:v0.11.0}
+    # Migrations run on boot (forward-only), then the API.
+    command: sh -c "node --import tsx packages/db/src/migrate.ts && exec node --import tsx apps/api/src/index.ts"
+    environment:
+      DATABASE_URL: mysql://mailnex:${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}@mysql:3306/mailnex
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: "${SMTP_PORT:-1025}"
+      MAILPIT_HTTP: http://mailpit:8025
+      API_PORT: "54000"
+      API_HOST: 0.0.0.0
+      API_URL: http://api:54000
+      WEB_PORT: "53000"
+      TZ: ${TZ:-UTC}
+      NODE_ENV: production
+      # Demo-safe default. Nothing in this template enables real sending:
+      # pilot/live additionally needs EXTERNAL_SENDING_ENABLED=true, green
+      # SPF/DKIM/DMARC/MX checks and a public HTTPS unsubscribe URL.
+      SENDING_MODE: ${SENDING_MODE:-demo}
+      EXTERNAL_SENDING_ENABLED: ${EXTERNAL_SENDING_ENABLED:-false}
+      AUTH_REQUIRED: "true"
+      KILL_SWITCH: ${KILL_SWITCH:-}
+      APP_SECRET: ${APP_SECRET:?APP_SECRET is required - generate 32+ random characters}
+      MAILBOX_ENCRYPTION_KEY: ${MAILBOX_ENCRYPTION_KEY:?MAILBOX_ENCRYPTION_KEY is required - generate 32+ random characters}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      VERIFICATION_PROVIDER: ${VERIFICATION_PROVIDER:-mock}
+      DEMO_WINDOW_OVERRIDE: "false"
+      SCHEDULER_TICK: ${SCHEDULER_TICK:-on}
+      # Public HTTPS origin of the dashboard. APP_DOMAIN is a bare hostname
+      # (app.example.com) - no scheme, no path, no port.
+      WEB_BASE_URL: https://${APP_DOMAIN:?APP_DOMAIN is required - bare hostname, e.g. app.example.com}
+      WEB_ORIGIN: https://${APP_DOMAIN:?APP_DOMAIN is required - bare hostname, e.g. app.example.com}
+      PUBLIC_URL: https://${APP_DOMAIN:?APP_DOMAIN is required - bare hostname, e.g. app.example.com}
+      TLS_CHECK_HOST: ${APP_DOMAIN:?APP_DOMAIN is required - bare hostname, e.g. app.example.com}
+      # Pixel/click host. Defaults to the app domain; set TRACKING_DOMAIN to
+      # a subdomain of your outreach domain before real volume, and make
+      # sure your proxy routes /t/* to the api service (see deployment docs).
+      TRACKING_BASE_URL: ${TRACKING_BASE_URL:-https://${TRACKING_DOMAIN:-${APP_DOMAIN}}}
+      BACKUP_DIR: /app/.local/backups
+      WORKER_SUPERVISED: "true"
+      OPS_DISK_PATH: /app/.local/backups
+      # Transactional mail (booking confirmations only, never cold mail).
+      # Empty = fails closed by name in pilot/live until you set your own SMTP.
+      TRANSACTIONAL_PROVIDER: ${TRANSACTIONAL_PROVIDER:-}
+      TRANSACTIONAL_FROM: ${TRANSACTIONAL_FROM:-}
+      TRANSACTIONAL_REPLY_TO: ${TRANSACTIONAL_REPLY_TO:-}
+      TRANSACTIONAL_SMTP_HOST: ${TRANSACTIONAL_SMTP_HOST:-}
+      TRANSACTIONAL_SMTP_PORT: "${TRANSACTIONAL_SMTP_PORT:-587}"
+      TRANSACTIONAL_SMTP_USER: ${TRANSACTIONAL_SMTP_USER:-}
+      TRANSACTIONAL_SMTP_PASSWORD: ${TRANSACTIONAL_SMTP_PASSWORD:-}
+      TRANSACTIONAL_SMTP_SECURE: ${TRANSACTIONAL_SMTP_SECURE:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      TRUST_CF_CONNECTING_IP: ${TRUST_CF_CONNECTING_IP:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      NODE_OPTIONS: --max-old-space-size=${API_HEAP_MB:-448}
+    expose: ["54000"]
+    # Loopback only, for health checks / your own reverse proxy on the host.
+    # The platform proxy reaches the container port directly. Never publish
+    # 54000 on a public interface.
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-54000}:54000"
+    volumes:
+      - backups:/app/.local/backups
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      mailpit: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:54000/health').then(r=>r.json()).then(j=>process.exit(j.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 40s
+    mem_limit: ${API_MEM:-640m}
+    restart: unless-stopped
+    logging: *logging
+    read_only: true
+    tmpfs: ["/tmp:size=128m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [mailnex]
+
+  worker:
+    image: ${MAILNEX_IMAGE:-ghcr.io/afridiofficial/mailnex:v0.11.0}
+    command: ["node", "--import", "tsx", "apps/worker/src/index.ts"]
+    environment:
+      DATABASE_URL: mysql://mailnex:${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}@mysql:3306/mailnex
+      REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: "${SMTP_PORT:-1025}"
+      MAILPIT_HTTP: http://mailpit:8025
+      API_PORT: "54000"
+      API_HOST: 0.0.0.0
+      API_URL: http://api:54000
+      WEB_PORT: "53000"
+      TZ: ${TZ:-UTC}
+      NODE_ENV: production
+      # Demo-safe default. Nothing in this template enables real sending:
+      # pilot/live additionally needs EXTERNAL_SENDING_ENABLED=true, green
+      # SPF/DKIM/DMARC/MX checks and a public HTTPS unsubscribe URL.
+      SENDING_MODE: ${SENDING_MODE:-demo}
+      EXTERNAL_SENDING_ENABLED: ${EXTERNAL_SENDING_ENABLED:-false}
+      AUTH_REQUIRED: "true"
+      KILL_SWITCH: ${KILL_SWITCH:-}
+      APP_SECRET: ${APP_SECRET:?APP_SECRET is required - generate 32+ random characters}
+      MAILBOX_ENCRYPTION_KEY: ${MAILBOX_ENCRYPTION_KEY:?MAILBOX_ENCRYPTION_KEY is required - generate 32+ random characters}
+      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      VERIFICATION_PROVIDER: ${VERIFICATION_PROVIDER:-mock}
+      DEMO_WINDOW_OVERRIDE: "false"
+      SCHEDULER_TICK: ${SCHEDULER_TICK:-on}
+      # Public HTTPS origin of the dashboard. APP_DOMAIN is a bare hostname
+      # (app.example.com) - no scheme, no path, no port.
+      WEB_BASE_URL: https://${APP_DOMAIN:?APP_DOMAIN is required - bare hostname, e.g. app.example.com}
+      WEB_ORIGIN: https://${APP_DOMAIN:?APP_DOMAIN is required - bare hostname, e.g. app.example.com}
+      PUBLIC_URL: https://${APP_DOMAIN:?APP_DOMAIN is required - bare hostname, e.g. app.example.com}
+      TLS_CHECK_HOST: ${APP_DOMAIN:?APP_DOMAIN is required - bare hostname, e.g. app.example.com}
+      # Pixel/click host. Defaults to the app domain; set TRACKING_DOMAIN to
+      # a subdomain of your outreach domain before real volume, and make
+      # sure your proxy routes /t/* to the api service (see deployment docs).
+      TRACKING_BASE_URL: ${TRACKING_BASE_URL:-https://${TRACKING_DOMAIN:-${APP_DOMAIN}}}
+      BACKUP_DIR: /app/.local/backups
+      WORKER_SUPERVISED: "true"
+      OPS_DISK_PATH: /app/.local/backups
+      # Transactional mail (booking confirmations only, never cold mail).
+      # Empty = fails closed by name in pilot/live until you set your own SMTP.
+      TRANSACTIONAL_PROVIDER: ${TRANSACTIONAL_PROVIDER:-}
+      TRANSACTIONAL_FROM: ${TRANSACTIONAL_FROM:-}
+      TRANSACTIONAL_REPLY_TO: ${TRANSACTIONAL_REPLY_TO:-}
+      TRANSACTIONAL_SMTP_HOST: ${TRANSACTIONAL_SMTP_HOST:-}
+      TRANSACTIONAL_SMTP_PORT: "${TRANSACTIONAL_SMTP_PORT:-587}"
+      TRANSACTIONAL_SMTP_USER: ${TRANSACTIONAL_SMTP_USER:-}
+      TRANSACTIONAL_SMTP_PASSWORD: ${TRANSACTIONAL_SMTP_PASSWORD:-}
+      TRANSACTIONAL_SMTP_SECURE: ${TRANSACTIONAL_SMTP_SECURE:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      TRUST_CF_CONNECTING_IP: ${TRUST_CF_CONNECTING_IP:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
+      NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-448}
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      api: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "node", "scripts/health-worker.mjs"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
+    mem_limit: ${WORKER_MEM:-640m}
+    stop_grace_period: 30s
+    restart: unless-stopped
+    logging: *logging
+    read_only: true
+    tmpfs: ["/tmp:size=128m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [mailnex]
+
+  web:
+    image: ${MAILNEX_IMAGE:-ghcr.io/afridiofficial/mailnex:v0.11.0}
+    command: sh -c "cd apps/web && exec node ../../node_modules/next/dist/bin/next start -H 0.0.0.0 -p 53000"
+    # Least privilege: no database URL or secrets in the web container.
+    environment:
+      # Coolify magic variable: tells Coolify the web service gets a domain
+      # on port 53000. Edit the generated domain in Coolify's UI to your
+      # real hostname and set APP_DOMAIN to the same value.
+      SERVICE_FQDN_WEB_53000:
+      NODE_ENV: production
+      API_URL: http://api:54000
+      WEB_PORT: "53000"
+      WEB_BASE_URL: https://${APP_DOMAIN:?APP_DOMAIN is required - bare hostname, e.g. app.example.com}
+      TZ: ${TZ:-UTC}
+      NODE_OPTIONS: --max-old-space-size=${WEB_HEAP_MB:-384}
+    expose: ["53000"]
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-53000}:53000"
+    tmpfs: ["/tmp:size=128m", "/app/apps/web/.next/cache:size=128m"]
+    depends_on:
+      api: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:53000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    mem_limit: ${WEB_MEM:-512m}
+    restart: unless-stopped
+    logging: *logging
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [mailnex]
+
+volumes:
+  mysqldata: {}
+  redisdata: {}
+  mailpitdata: {}
+  backups: {}
+
+networks:
+  mailnex:
+    driver: bridge

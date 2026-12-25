@@ -12,10 +12,9 @@
 #  - Runs as the unprivileged `node` user. Compose adds a read-only rootfs.
 #  - Node 24, matching the runtime this was actually developed/tested on
 #    (engines says >=20; the old image said 22, which nothing had tested).
-#  - No pg_dump in this image ON PURPOSE: Debian's postgresql-client is
-#    older than our Postgres 17 server and pg_dump refuses a newer server.
-#    Backups run pg_dump inside the postgres container
-#    (scripts/backup-scheduled.sh) or fall back to the logical JSON backup.
+#  - No mysqldump in this image ON PURPOSE: backups run mysqldump inside
+#    the mysql container (scripts/backup-scheduled.sh) or fall back to the
+#    logical JSON backup. The app itself is MySQL (Drizzle mysql2).
 FROM node:24-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production \
@@ -36,6 +35,11 @@ COPY packages/shared/package.json packages/shared/
 RUN npm ci --no-audit --no-fund && npm cache clean --force
 COPY --chown=node:node . .
 ARG BUILD_WEB=1
+# Next rewrites() are baked into .next/routes-manifest.json at BUILD time,
+# so a runtime API_URL alone cannot repoint /api/*. Default matches compose
+# (service `api`); override with --build-arg API_URL=... for other layouts.
+ARG API_URL=http://api:54000
+ENV API_URL=$API_URL
 # Build-time heap cap: on a 2 GB box an uncapped Next build is what invites
 # the OOM killer. 1024 MB plus swap is the small-box setting; raise it if
 # you have the RAM (docker compose build --build-arg WEB_BUILD_HEAP_MB=2048).

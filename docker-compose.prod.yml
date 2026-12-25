@@ -7,10 +7,10 @@
 #   docker compose -f docker-compose.prod.yml --profile https up -d
 #
 # How this differs from the demo file, and why each line exists:
-#  - Postgres and Redis have NO host ports. Not loopback, not "just for
+#  - MySQL and Redis have NO host ports. Not loopback, not "just for
 #    debugging" — none. They are reachable only from the compose network.
-#    Debugging: `docker compose -f docker-compose.prod.yml exec postgres psql -U mailnex`
-#  - Redis requires a password, Postgres/APP_SECRET/encryption key are
+#    Debugging: `docker compose -f docker-compose.prod.yml exec mysql mysql -u mailnex -p mailnex`
+#  - Redis requires a password, MySQL/APP_SECRET/encryption key are
 #    `${VAR:?...}` — compose refuses to start rather than invent a default.
 #  - No Mailpit by default. It exists under `--profile demo` for the period
 #    when the VPS is up but still in demo mode, internal-only, no host port.
@@ -35,7 +35,7 @@ x-logging: &logging
   options: { max-size: "10m", max-file: "5" }
 
 x-app-env: &app-env
-  DATABASE_URL: postgres://mailnex:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production - run scripts/install-vps.sh}@postgres:5432/mailnex
+  DATABASE_URL: mysql://mailnex:${MYSQL_PASSWORD:?MYSQL_PASSWORD is required in production}@mysql:3306/mailnex
   REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}@redis:6379
   SMTP_HOST: ${SMTP_HOST:-mailpit}
   SMTP_PORT: "${SMTP_PORT:-1025}"
@@ -97,8 +97,14 @@ x-app-env: &app-env
   COOKIE_SECURE: ${COOKIE_SECURE:-}
 
 x-app-service: &app-service
-  build: .
-  image: mailnex:${MAILNEX_IMAGE_TAG:-local}
+  build:
+    context: .
+    args:
+      # Next rewrites are baked at build time; this is the compose API.
+      API_URL: ${API_URL:-http://api:54000}
+  # Default: locally built image. Set MAILNEX_IMAGE to pull a published
+  # one instead, e.g. MAILNEX_IMAGE=ghcr.io/afridiofficial/mailnex:v0.10.0
+  image: ${MAILNEX_IMAGE:-mailnex:${MAILNEX_IMAGE_TAG:-local}}
   restart: unless-stopped
   logging: *logging
   read_only: true
@@ -108,27 +114,31 @@ x-app-service: &app-service
   networks: [mailnex]
 
 services:
-  postgres:
-    image: pgvector/pgvector:pg17
+  mysql:
+    image: mysql:8.4
     environment:
-      POSTGRES_USER: mailnex
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
-      POSTGRES_DB: mailnex
+      MYSQL_DATABASE: mailnex
+      MYSQL_USER: mailnex
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:?MYSQL_PASSWORD is required in production}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required in production}"
       TZ: ${TZ:-Asia/Dhaka}
+    # utf8mb4 everywhere (mail bodies/emoji); small-box tuning: the demo DB
+    # is ~100 MB, a 128 MB buffer pool is plenty, and 30 connections covers
+    # three Node pools plus backups without idle-connection memory bloat.
     command: >
-      postgres -c shared_buffers=${PG_SHARED_BUFFERS:-128MB}
-      -c max_connections=30 -c work_mem=8MB
-      -c maintenance_work_mem=64MB -c effective_cache_size=512MB
-      -c log_min_duration_statement=1000
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --max-connections=30
+      --innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-128M}
     # NO ports:. Deliberate. See the header.
-    volumes: [pgdata:/var/lib/postgresql/data]
+    volumes: [mysqldata:/var/lib/mysql]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mailnex -d mailnex"]
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 5s
       timeout: 3s
-      retries: 12
-      start_period: 10s
-    mem_limit: ${POSTGRES_MEM:-512m}
+      retries: 24
+      start_period: 30s
+    mem_limit: ${MYSQL_MEM:-768m}
     restart: unless-stopped
     logging: *logging
     security_opt: ["no-new-privileges:true"]
@@ -163,7 +173,7 @@ services:
     #   ssh -L 58025:127.0.0.1:58025 ...   (needs a loopback publish you add
     #   temporarily yourself) — or just read the messages inside MailNex.
     profiles: [demo]
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.27
     volumes: [mailpitdata:/data]
     environment: { MP_DATABASE: /data/mailpit.db, MP_DISABLE_VERSION_CHECK: "1" }
     mem_limit: ${MAILPIT_MEM:-128m}
@@ -183,7 +193,7 @@ services:
     ports: ["127.0.0.1:54000:54000"]
     volumes: [backups:/app/.local/backups]
     depends_on:
-      postgres: { condition: service_healthy }
+      mysql: { condition: service_healthy }
       redis: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:54000/health').then(r=>r.json()).then(j=>process.exit(j.ok?0:1)).catch(()=>process.exit(1))"]
@@ -200,7 +210,7 @@ services:
       <<: *app-env
       NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-448}
     depends_on:
-      postgres: { condition: service_healthy }
+      mysql: { condition: service_healthy }
       redis: { condition: service_healthy }
       api: { condition: service_started }
     healthcheck:
@@ -215,8 +225,16 @@ services:
   web:
     <<: *app-service
     command: sh -c "cd apps/web && exec node ../../node_modules/next/dist/bin/next start -H 0.0.0.0 -p 53000"
+    # Least privilege: web only proxies /api to the API (API_URL, also baked
+    # at image build — Next rewrites are build-time) and needs its public
+    # base URL. No DATABASE_URL / APP_SECRET / MAILBOX_ENCRYPTION_KEY here:
+    # an XSS/RCE in the dashboard must not hand over the database or keys.
     environment:
-      <<: *app-env
+      NODE_ENV: production
+      API_URL: http://api:54000
+      WEB_PORT: "53000"
+      WEB_BASE_URL: ${WEB_BASE_URL:-}
+      TZ: ${TZ:-Asia/Dhaka}
       NODE_OPTIONS: --max-old-space-size=${WEB_HEAP_MB:-384}
     ports: ["127.0.0.1:53000:53000"]
     tmpfs: ["/tmp:size=128m", "/app/apps/web/.next/cache:size=128m"]
@@ -234,7 +252,7 @@ services:
     # The only public listener. Automatic HTTPS (Let's Encrypt) once DNS
     # points here and 80/443 are open. Config: deploy/Caddyfile.
     profiles: [https]
-    image: caddy:2-alpine
+    image: caddy:2.8-alpine
     ports: ["80:80", "443:443", "443:443/udp"]   # udp = HTTP/3, optional
     environment:
       APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN is required for the https profile}
@@ -258,7 +276,7 @@ services:
   # Runs the in-app backup consumer every 5 minutes and the scheduled
   # backup daily at BACKUP_HOUR_DHAKA (default 05:00 Dhaka). Inside the
   # container there is no Docker, so dumps use the logical JSON backup;
-  # host cron (scripts/backup-scheduled.sh) still gets pg_dump. Pick one.
+  # host cron (scripts/backup-scheduled.sh) still gets mysqldump. Pick one.
   backup:
     <<: *app-service
     profiles: [backup]
@@ -268,11 +286,11 @@ services:
       BACKUP_HOUR_DHAKA: "${BACKUP_HOUR_DHAKA:-5}"
     volumes: [backups:/app/.local/backups]
     depends_on:
-      postgres: { condition: service_healthy }
+      mysql: { condition: service_healthy }
       api: { condition: service_started }
     mem_limit: ${BACKUP_MEM:-256m}
 
-volumes: { pgdata: {}, redisdata: {}, mailpitdata: {}, backups: {}, caddydata: {}, caddyconfig: {} }
+volumes: { mysqldata: {}, redisdata: {}, mailpitdata: {}, backups: {}, caddydata: {}, caddyconfig: {} }
 networks:
   mailnex:
     driver: bridge

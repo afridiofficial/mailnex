@@ -1,7 +1,7 @@
 # MailNex DEMO / PC stack — the owner's private system (not SaaS).
 #
 #   Windows:  powershell -ExecutionPolicy Bypass -File scripts\install-pc.ps1
-#   Manual:   cp .env.example .env   # set POSTGRES_PASSWORD + APP_SECRET
+#   Manual:   cp .env.example .env   # set MYSQL_PASSWORD + MYSQL_ROOT_PASSWORD + APP_SECRET
 #             docker compose up -d --build
 #             docker compose exec -it api node --import tsx packages/db/src/init-owner.ts --if-missing
 #             # optional fictional demo data instead: docker compose exec api npm run db:seed
@@ -16,8 +16,7 @@
 # Image pins: major/minor tags, not digests, because a digest nobody has
 # pulled yet is a guess. After your first successful pull, record the exact
 # digests with `bash scripts/pin-images.sh` and paste them here if you want
-# bit-for-bit reproducibility. `latest` is gone except where the project
-# publishes nothing steadier (Mailpit — demo-only, loopback-only).
+# bit-for-bit reproducibility. `latest` is gone: every third-party image is pinned to a minor tag.
 name: mailnex
 
 x-logging: &logging
@@ -25,7 +24,7 @@ x-logging: &logging
   options: { max-size: "10m", max-file: "5" }   # 50 MB per service, hard cap
 
 x-app-env: &app-env
-  DATABASE_URL: postgres://mailnex:${POSTGRES_PASSWORD:-mailnex_local_only}@postgres:5432/mailnex
+  DATABASE_URL: mysql://mailnex:${MYSQL_PASSWORD:-mailnex-demo}@mysql:3306/mailnex
   REDIS_URL: redis://redis:6379
   SMTP_HOST: mailpit
   SMTP_PORT: "1025"
@@ -86,13 +85,19 @@ x-app-env: &app-env
   COOKIE_SECURE: ${COOKIE_SECURE:-}
 
 # Measured 12 Dec 2026 (scripts/measure-ram.sh, warmed demo, PSS):
-# api 243-352 MB · worker 198-229 MB · web 93-121 MB · postgres ~30 MB ·
+# api 243-352 MB · worker 198-229 MB · web 93-121 MB · mysql ~200 MB ·
 # redis 5 MB · mailpit 25 MB. Limits are ~2x the top of that range so an import or
 # audit has room, while one runaway process cannot take the whole box down.
 # They are ceilings, not reservations. See docs/DEPLOYMENT.md §2.
 x-app-service: &app-service
-  build: .
-  image: mailnex:${MAILNEX_IMAGE_TAG:-local}
+  build:
+    context: .
+    args:
+      # Next rewrites are baked at build time; this is the compose API.
+      API_URL: ${API_URL:-http://api:54000}
+  # Default: locally built image. Set MAILNEX_IMAGE to pull a published
+  # one instead, e.g. MAILNEX_IMAGE=ghcr.io/afridiofficial/mailnex:v0.10.0
+  image: ${MAILNEX_IMAGE:-mailnex:${MAILNEX_IMAGE_TAG:-local}}
   restart: unless-stopped
   logging: *logging
   read_only: true
@@ -101,29 +106,31 @@ x-app-service: &app-service
   cap_drop: [ALL]
 
 services:
-  postgres:
-    image: pgvector/pgvector:pg17
+  mysql:
+    image: mysql:8.4
     environment:
-      POSTGRES_USER: mailnex
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-mailnex_local_only}"
-      POSTGRES_DB: mailnex
+      MYSQL_DATABASE: mailnex
+      MYSQL_USER: mailnex
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-mailnex-demo}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-mailnex-demo-root}"
       TZ: ${TZ:-Asia/Dhaka}
-    # Small-box tuning: the demo DB is ~100 MB on disk. shared_buffers
-    # 128 MB is plenty; max_connections 30 because three Node pools plus
-    # backups never need 100, and each idle connection costs memory.
+    # utf8mb4 everywhere (mail bodies/emoji); small-box tuning: the demo DB
+    # is ~100 MB, a 128 MB buffer pool is plenty, and 30 connections covers
+    # three Node pools plus backups without idle-connection memory bloat.
     command: >
-      postgres -c shared_buffers=${PG_SHARED_BUFFERS:-128MB}
-      -c max_connections=30 -c work_mem=8MB
-      -c maintenance_work_mem=64MB -c effective_cache_size=512MB
-    ports: ["127.0.0.1:55432:5432"]     # demo convenience only; prod has none
-    volumes: [pgdata:/var/lib/postgresql/data]
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --max-connections=30
+      --innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-128M}
+    ports: ["127.0.0.1:53306:3306"]     # demo convenience only; prod has none
+    volumes: [mysqldata:/var/lib/mysql]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U mailnex -d mailnex"]
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 5s
       timeout: 3s
-      retries: 12
-      start_period: 10s
-    mem_limit: ${POSTGRES_MEM:-512m}
+      retries: 24
+      start_period: 30s
+    mem_limit: ${MYSQL_MEM:-768m}
     restart: unless-stopped
     logging: *logging
     security_opt: ["no-new-privileges:true"]
@@ -150,7 +157,7 @@ services:
     # DEMO ONLY. This is the catcher that makes "nothing real can send"
     # physical rather than a promise. Never expose it: it has no login
     # and shows every email body.
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.27
     ports: ["127.0.0.1:51025:1025", "127.0.0.1:58025:8025"]
     volumes: [mailpitdata:/data]
     environment: { MP_DATABASE: /data/mailpit.db, MP_DISABLE_VERSION_CHECK: "1" }
@@ -170,7 +177,7 @@ services:
     ports: ["127.0.0.1:54000:54000"]
     volumes: [backups:/app/.local/backups]
     depends_on:
-      postgres: { condition: service_healthy }
+      mysql: { condition: service_healthy }
       redis: { condition: service_healthy }
       mailpit: { condition: service_started }
     healthcheck:
@@ -189,7 +196,7 @@ services:
       <<: *app-env
       NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-448}
     depends_on:
-      postgres: { condition: service_healthy }
+      mysql: { condition: service_healthy }
       redis: { condition: service_healthy }
       api: { condition: service_started }   # api owns migrations
     healthcheck:
@@ -207,8 +214,16 @@ services:
     <<: *app-service
     # Next was built into the image (see Dockerfile). Start is seconds.
     command: sh -c "cd apps/web && exec node ../../node_modules/next/dist/bin/next start -H 0.0.0.0 -p 53000"
+    # Least privilege: web only proxies /api to the API (API_URL, also baked
+    # at image build — Next rewrites are build-time) and needs its public
+    # base URL. No DATABASE_URL / APP_SECRET / MAILBOX_ENCRYPTION_KEY here:
+    # an XSS/RCE in the dashboard must not hand over the database or keys.
     environment:
-      <<: *app-env
+      NODE_ENV: production
+      API_URL: http://api:54000
+      WEB_PORT: "53000"
+      WEB_BASE_URL: ${WEB_BASE_URL:-http://127.0.0.1:53000}
+      TZ: ${TZ:-Asia/Dhaka}
       NODE_OPTIONS: --max-old-space-size=${WEB_HEAP_MB:-384}
     ports: ["127.0.0.1:53000:53000"]
     tmpfs: ["/tmp:size=128m", "/app/apps/web/.next/cache:size=128m"]
@@ -228,7 +243,7 @@ services:
   # Runs the in-app backup consumer every 5 minutes and the scheduled
   # backup daily at BACKUP_HOUR_DHAKA (default 05:00 Dhaka). Inside the
   # container there is no Docker, so dumps use the logical JSON backup;
-  # host cron (scripts/backup-scheduled.sh) still gets pg_dump. Pick one.
+  # host cron (scripts/backup-scheduled.sh) still gets mysqldump. Pick one.
   backup:
     <<: *app-service
     profiles: [backup]
@@ -238,8 +253,8 @@ services:
       BACKUP_HOUR_DHAKA: "${BACKUP_HOUR_DHAKA:-5}"
     volumes: [backups:/app/.local/backups]
     depends_on:
-      postgres: { condition: service_healthy }
+      mysql: { condition: service_healthy }
       api: { condition: service_started }
     mem_limit: ${BACKUP_MEM:-256m}
 
-volumes: { pgdata: {}, redisdata: {}, mailpitdata: {}, backups: {} }
+volumes: { mysqldata: {}, redisdata: {}, mailpitdata: {}, backups: {} }

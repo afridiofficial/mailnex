@@ -9,12 +9,14 @@ replies, and built-in booking — in one dashboard, on your own machine.
 
 [![CI](https://github.com/afridiofficial/mailnex/actions/workflows/ci.yml/badge.svg)](https://github.com/afridiofficial/mailnex/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.10.0-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.11.0-informational.svg)](CHANGELOG.md)
 [![Node](https://img.shields.io/badge/Node-22%2B-339933.svg?logo=node.js&logoColor=white)](docs/installation.md)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED.svg?logo=docker&logoColor=white)](docs/installation.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+[![GHCR](https://img.shields.io/badge/GHCR-ghcr.io%2Fafridiofficial%2Fmailnex-2496ED.svg?logo=docker&logoColor=white)](docs/platforms.md)
 
 [Quick Start](#-quick-start) ·
+[Platforms](docs/platforms.md) ·
 [Features](#-features) ·
 [How It Works](#-how-it-works) ·
 [Safety](#-safety-model) ·
@@ -32,10 +34,12 @@ mail lands in a local [Mailpit](https://mailpit.axllent.org/) inbox — so you
 can explore the full pipeline safely before connecting anything real.
 
 > [!IMPORTANT]
-> **Status: 0.10.0 (MySQL / aaPanel build).** Feature-complete in demo according
-> to the bundled changelog and test suites. Live mailbox, AI-provider, and
-> real-world sending paths still need proof on your own accounts — treat this
-> as a serious self-hosted project to evaluate, not a hosted product.
+> **Status: 0.11.0.** Feature-complete in demo according to the bundled
+> changelog and test suites, now with a one-command VPS installer,
+> published GHCR images, and Coolify / Dokploy / Portainer / cloud-init
+> templates. Live mailbox, AI-provider, and real-world sending paths
+> still need proof on your own accounts — treat this as a serious
+> self-hosted project to evaluate, not a hosted product.
 
 ## ✨ Features
 
@@ -49,7 +53,7 @@ can explore the full pipeline safely before connecting anything real.
 | 🤖 **Operator agent with guardrails** | Read / write-safe / confirm-first tools, approval cards for dangerous actions, and a never-list: no bypassing gates, revealing secrets, or enabling external sending. |
 | 📊 **Deliverability honesty** | Open/click tracking is off by default; events are classified (human-likely vs. Apple MPP, Gmail proxy, security scanners), and unmeasured is reported as unmeasured — never a fake 0%. |
 | 🔎 **Searchable API** | Campaigns and drafts support server-side `?q&status&limit&offset` filtering (drafts also `kind/campaignId/leadId`), with `?meta=1` totals — same pattern as prospects. |
-| ⚙️ **Ops built in** | Health checks, alerts with runbooks, backups, redacted logs, security posture, and deployment guides for Docker, a VPS, and aaPanel. |
+| ⚙️ **Ops built in** | Health checks, alerts with runbooks, backups, redacted logs, security posture, and deployment guides for a VPS, Docker, Coolify, Dokploy, Portainer, and aaPanel. |
 
 ## 🆚 Why not a SaaS outreach tool?
 
@@ -63,7 +67,34 @@ can explore the full pipeline safely before connecting anything real.
 
 ## 🚀 Quick Start
 
-### Option 1 — Docker (recommended)
+### Option 1 — One command on a VPS (recommended)
+
+On a fresh Ubuntu 22.04/24.04 or Debian VPS (2 GB RAM minimum, 4 GB
+recommended; [Hetzner](docs/platforms.md) is the reference host), point
+your domain's DNS at the server, then:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/afridiofficial/mailnex/main/scripts/install.sh | bash -s -- --domain app.example.com
+```
+
+Replace `app.example.com` with your real hostname (optionally add
+`--tracking-domain t.example.com --email you@example.com`). The installer
+clones into `/opt/mailnex`, sets up Docker if needed (it asks first;
+`--yes` answers for unattended runs), generates secrets on the machine
+into a private `.env`
+(mode 600, never printed), starts MySQL, Redis, the worker, web and API
+behind Caddy with automatic HTTPS — and leaves sending in **demo mode**.
+Add `--dry-run` to preview every step first; if you would rather not pipe
+a script into bash, download it, read it, then run it. Full guide:
+[Deployment](docs/deployment.md).
+
+> [!NOTE]
+> Public HTTPS is not optional polish: the booking page, unsubscribe
+> links and open/click tracking only work from a real domain with a
+> valid certificate. Demo mode works without one (loopback only), but
+> nothing prospect-facing does.
+
+### Option 2 — Docker Compose
 
 Requirements: Docker with the compose plugin, about 4 GB RAM free.
 
@@ -71,8 +102,9 @@ Requirements: Docker with the compose plugin, about 4 GB RAM free.
 git clone https://github.com/afridiofficial/mailnex.git
 cd mailnex
 cp .env.example .env
-# Edit .env: set a private database password and a 32+ character
-# MAILBOX_ENCRYPTION_KEY from your password manager. Keep SENDING_MODE=demo.
+# Edit .env: set MYSQL_PASSWORD, MYSQL_ROOT_PASSWORD, REDIS_PASSWORD,
+# APP_SECRET and a 32+ character MAILBOX_ENCRYPTION_KEY (hex values from
+# `openssl rand -hex 32` work well). Keep SENDING_MODE=demo.
 docker compose up -d --build
 docker compose exec api npm run db:seed
 docker compose exec -it api npm run set-password
@@ -87,25 +119,25 @@ Then open:
 | 📬 Mailpit (demo inbox) | http://127.0.0.1:58025 |
 
 All ports bind to `127.0.0.1` — nothing is exposed to your network or the
-internet by default. Migrations run when the API container starts, and data
-survives `docker compose down` (not `down -v`).
+internet by default, and MySQL/Redis publish no host ports at all.
+Migrations run when the API container starts, and data survives
+`docker compose down` (not `down -v`). Prefer not to build? Set
+`MAILNEX_IMAGE=ghcr.io/afridiofficial/mailnex:v0.11.0` in `.env` to pull
+the published image instead. For a public domain with automatic HTTPS,
+use `docker-compose.prod.yml` with its Caddy `https` profile — see
+[Deployment](docs/deployment.md).
 
-### Option 2 — Manual
+### Option 3 — Your platform of choice
 
-Node 22+, MySQL (or the bundled SQL schema), Redis, and Mailpit, then
-`npm install`, configure `.env`, `npm run db:migrate`, `npm run db:seed`, and
+Coolify, Dokploy, Portainer, aaPanel and cloud-init templates live in
+[`deploy/`](deploy/), with a compatibility matrix — including what is
+**not** supported yet and why — in [Platforms](docs/platforms.md).
+
+### Option 4 — Manual
+
+Node 22+, MySQL 8 (or MariaDB), Redis, and Mailpit, then `npm install`,
+configure `.env`, `npm run db:migrate`, `npm run db:seed`, and
 `npm run dev`. Full walkthrough: [Installation](docs/installation.md).
-
-### Option 3 — aaPanel VPS
-
-Create one MySQL database, then:
-
-```bash
-bash scripts/install-aapanel.sh --dry-run   # preview first
-bash scripts/install-aapanel.sh             # then for real
-```
-
-Details: [Deployment](docs/deployment.md).
 
 ## 🔄 How It Works
 
@@ -143,8 +175,7 @@ docs/         Installation, configuration, usage, architecture, deployment
 </details>
 
 **Stack:** TypeScript · Next.js · React · Fastify · BullMQ · Redis ·
-Drizzle ORM · MySQL (0.9.3 build; PostgreSQL migrations from earlier builds
-are retained) · Nodemailer/IMAPFlow · Zod
+Drizzle ORM · MySQL 8 · Nodemailer/IMAPFlow · Zod
 
 ## 🛡️ Safety Model
 
@@ -173,7 +204,8 @@ are retained) · Nodemailer/IMAPFlow · Zod
 | [Configuration](docs/configuration.md) | Every `.env` variable, explained |
 | [Usage](docs/usage.md) | Daily workflow: import → audit → draft → send → reply |
 | [Architecture](docs/architecture.md) | Apps, packages, queues, and data flow |
-| [Deployment](docs/deployment.md) | VPS and aaPanel production setup |
+| [Deployment](docs/deployment.md) | VPS, Docker + Caddy, Coolify, Dokploy, Portainer, aaPanel, cloud-init |
+| [Platforms](docs/platforms.md) | Compatibility matrix and what is not supported yet |
 | [FAQ & Troubleshooting](docs/faq.md) | Common problems and fixes |
 | [Changelog](CHANGELOG.md) | Release history |
 | [Third-Party Notices](THIRD-PARTY-NOTICES.md) | Bundled component licenses |

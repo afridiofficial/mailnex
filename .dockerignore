@@ -25,3 +25,15 @@ age-key*.txt
 *.gpg
 *.zip
 *.tar.gz
+
+# Backups/exports/logs/dumps: never in an image layer (they contain mail).
+backups/
+**/backups/
+exports/
+**/exports/
+logs/
+**/logs/
+*.sql.gz
+**/*.sql.gz
+.next
+**/.next

@@ -1,0 +1,40 @@
+#cloud-config
+# MailNex on a fresh Ubuntu 22.04/24.04 (or Debian) VPS via cloud-init.
+#
+# BEFORE using this file:
+#   1. Point DNS at the new server first: an A/AAAA record for your app
+#      domain (and tracking domain, if any). HTTPS certificates cannot be
+#      issued until DNS resolves to this machine and ports 80/443 are open.
+#   2. Replace app.example.com below with your real hostname. Optionally
+#      add --tracking-domain t.example.com and --email you@example.com
+#      (ACME contact) to the installer command. --yes is required here:
+#      cloud-init is unattended, and the installer only installs Docker
+#      silently when told yes.
+#   3. Size the box honestly: 2 GB RAM minimum, 4 GB recommended,
+#      40 GB+ disk. Demo mode is the default - external sending stays off.
+#
+# What happens on first boot: packages are updated, then the one-command
+# installer runs. It installs Docker if needed, generates secrets on this
+# machine into a private .env (mode 600, never printed), starts MySQL,
+# Redis, the worker, web and api, and brings up Caddy for automatic HTTPS.
+# Watch progress with:  cloud-init status --wait   and
+#                       tail -f /var/log/cloud-init-output.log
+# Afterwards: open https://<your-domain>, set the owner password if the
+# installer told you to, and enable two-factor authentication.
+#
+# Prefer to review before running anything as root? That is the right
+# instinct: read scripts/install.sh in the repository first, or boot the
+# server without this file and run the installer yourself with --dry-run.
+
+package_update: true
+package_upgrade: false
+packages:
+  - curl
+  - ca-certificates
+
+runcmd:
+  # One-command installer (demo-safe defaults; see docs/deployment.md).
+  # Replace the domain with your real hostname before first boot.
+  - curl -fsSL https://raw.githubusercontent.com/afridiofficial/mailnex/main/scripts/install.sh | bash -s -- --domain app.example.com --yes
+
+final_message: "MailNex installer finished. Check /var/log/cloud-init-output.log, then open your app domain over HTTPS and finish owner password + 2FA setup."

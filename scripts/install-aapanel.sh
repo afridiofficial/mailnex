@@ -195,6 +195,12 @@ mkdir -p logs .local/backups
 if [ -f .env ]; then
   ok ".env already exists — secrets left exactly as they are"
   chmod 600 .env || true
+  # DEMO_MODE is obsolete (demo derives from SENDING_MODE alone) and ignored
+  # by the app; remove the dead switch so nobody trusts it. Non-secret line.
+  if grep -q '^DEMO_MODE=' .env; then
+    if [ "$DRY" = 1 ]; then echo "  [dry-run] remove obsolete DEMO_MODE line from .env"
+    else sed -i '/^DEMO_MODE=/d' .env; chmod 600 .env || true; ok "removed obsolete DEMO_MODE line (demo = SENDING_MODE=demo)"; fi
+  fi
   # A pre-made .env can miss the public domain, which made login redirect
   # to localhost:53000 behind aaPanel (seen live 2026-12-15). When --domain
   # is given, refresh only these four non-secret public-address keys.
@@ -256,7 +262,6 @@ else
   cat > .env <<EOF
 NODE_ENV=production
 SENDING_MODE=demo
-DEMO_MODE=true
 EXTERNAL_SENDING_ENABLED=false
 AUTH_REQUIRED=true
 SCHEDULER_TICK=on
@@ -279,6 +284,7 @@ AI_PROVIDER=mock
 VERIFICATION_PROVIDER=mock
 SMTP_HOST=127.0.0.1
 SMTP_PORT=51025
+MAILPIT_HTTP=http://127.0.0.1:58025
 EOF
   if [ -n "$DOMAIN" ]; then
     cat >> .env <<EOF
@@ -388,9 +394,9 @@ fi
 
 # --- 8. PM2 start -------------------------------------------------------------
 say "8. Start MailNex with PM2"
-if [ "$DRY" = 1 ]; then echo "  [dry-run] pm2 start ecosystem.config.cjs && pm2 save"
+if [ "$DRY" = 1 ]; then echo "  [dry-run] pm2 startOrReload ecosystem.config.cjs && pm2 save"
 else
-  pm2 start ecosystem.config.cjs
+  pm2 startOrReload ecosystem.config.cjs
   pm2 save
   echo "  To start MailNex after a server reboot, run the command PM2 prints:"
   pm2 startup systemd -u "$(whoami)" --hp "$HOME" || warn "pm2 startup needs sudo; run: sudo env PATH=\$PATH pm2 startup"
@@ -399,12 +405,29 @@ fi
 
 # --- 9. Health check -----------------------------------------------------------
 say "9. Check it works"
-if [ "$DRY" = 1 ]; then echo "  [dry-run] curl API health + web login"
+if [ "$DRY" = 1 ]; then echo "  [dry-run] curl API health + web login (install FAILS if either is down)"
 else
-  for i in $(seq 1 30); do curl -fsS --max-time 3 http://127.0.0.1:54000/health >/dev/null 2>&1 && break; sleep 2; done
+  API_OK=0; WEB_OK=0
+  for i in $(seq 1 45); do
+    curl -fsS --max-time 3 http://127.0.0.1:54000/health 2>/dev/null | grep -q '"ok":true' && { API_OK=1; break; }
+    sleep 2
+  done
+  for i in $(seq 1 30); do
+    CODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:53000/login 2>/dev/null || echo 000)"
+    case "$CODE" in 2*|3*) WEB_OK=1; break;; esac
+    sleep 2
+  done
   echo "  API:  $(curl -s --max-time 5 http://127.0.0.1:54000/health || echo DOWN)"
-  echo "  Web:  HTTP $(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:53000/login || echo DOWN)  (want 200)"
+  echo "  Web:  HTTP ${CODE:-000}  (want 200)"
   pm2 status || true
+  if [ "$API_OK" != 1 ] || [ "$WEB_OK" != 1 ]; then
+    die "MailNex did not come up healthy (API ok=$API_OK, web ok=$WEB_OK) — NOT done.
+  Look: pm2 logs --lines 60   and   pm2 status
+  Common causes: MySQL/Redis not running, .env DATABASE_URL wrong, port
+  53000/54000 taken by another app. Fix that one thing, then run this
+  script again (safe to re-run). Sending is still OFF (demo)."
+  fi
+  ok "API and web both healthy"
 fi
 
 say "Next: aaPanel clicks (guide Step 5B.7 and 5B.8)"
@@ -417,5 +440,12 @@ cat <<EOF
   5. Paste the Nginx snippet from the guide (opens/clicks -> API)
   6. Firewall: only 80, 443, SSH open. Never open 53000/54000/3306/6379.
   7. Open https://your-name and log in. Sending is still OFF (demo).
+  8. Demo mail catcher (Mailpit): demo sends go to SMTP 127.0.0.1:51025
+     and are read at http://127.0.0.1:58025 — but aaPanel has no Docker
+     profile to start it for you, and this script does not install it.
+     Install Mailpit yourself (single binary: mailpit.axllent.org, run
+     it bound to 127.0.0.1 only, e.g. under PM2/systemd), or accept that
+     demo sends fail closed with the reason named. Never open 51025 or
+     58025 to the public. External sending stays OFF either way.
 EOF
 echo "Done."

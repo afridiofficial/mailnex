@@ -22,6 +22,27 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 # shellcheck source=scripts/lib-ops.sh
 . scripts/lib-ops.sh
 
+# lib-ops env_set/app_version use node; a Docker-only VPS may not have it.
+# Pure-bash fallbacks (values here are hex secrets, hostnames, URLs, emails).
+if ! have node; then
+  app_version() { sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json | head -1; }
+  env_set() {  # env_set KEY VALUE FILE
+    local esc; esc=$(printf '%s' "$2" | sed 's/[&|\\]/\\&/g')
+    if grep -q "^$1=" "$3" 2>/dev/null; then sed -i "s|^$1=.*|$1=$esc|" "$3"
+    else printf '%s=%s\n' "$1" "$2" >> "$3"; fi
+    chmod 600 "$3"
+  }
+fi
+wait_web() {  # web has no {"ok":true}; a 200/3xx on /login is the proof
+  local i=0 code
+  while [ "$i" -lt "${1:-180}" ]; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://127.0.0.1:53000/login 2>/dev/null || echo 000)
+    case "$code" in 2*|3*) ok "web healthy after ${i}s (HTTP $code on /login)"; return 0;; esac
+    sleep 3; i=$((i+3))
+  done
+  bad "web did not answer on http://127.0.0.1:53000/login in ${1:-180}s"; return 1
+}
+
 DRY=0; DOMAIN=""; TRACKING=""; EMAIL=""; SEED=0; SWAP_GB=""; NO_DOCKER_INSTALL=0; PROFILES=""
 while [ $# -gt 0 ]; do case "$1" in
   --dry-run) DRY=1;; --yes) OPS_YES=1; export OPS_YES;;
@@ -109,10 +130,24 @@ fi
 say ""
 say "4. Private settings (.env)"
 if [ -f .env ]; then
-  ok ".env already exists — left exactly as it is (secrets are never regenerated under you)"
-  for k in POSTGRES_PASSWORD REDIS_PASSWORD APP_SECRET MAILBOX_ENCRYPTION_KEY; do
-    [ -n "$(env_get "$k" .env)" ] || warn "$k is empty in .env — production compose will refuse to start"
+  ok ".env already exists — existing secrets are never regenerated or overwritten"
+  [ -n "$(env_get POSTGRES_PASSWORD .env)" ] && [ -z "$(env_get MYSQL_PASSWORD .env)" ] \
+    && warn "this .env is from the PostgreSQL era: MySQL secrets will be added alongside; old data does not migrate itself (docs/UPGRADE.md)"
+  for k in MYSQL_PASSWORD MYSQL_ROOT_PASSWORD REDIS_PASSWORD APP_SECRET MAILBOX_ENCRYPTION_KEY; do
+    if [ -z "$(env_get "$k" .env)" ]; then
+      if [ "$DRY" = 1 ]; then say "  would generate missing $k into .env (value never printed)"
+      else env_set "$k" "$(gen_secret)" .env; ok "generated missing $k (shown to nobody)"; fi
+    fi
   done
+  if [ -z "$(env_get DATABASE_URL .env)" ]; then
+    if [ "$DRY" = 1 ]; then say "  would set DATABASE_URL=mysql://mailnex:<MYSQL_PASSWORD>@mysql:3306/mailnex"
+    else env_set DATABASE_URL "mysql://mailnex:$(env_get MYSQL_PASSWORD .env)@mysql:3306/mailnex" .env
+         env_set MYSQL_DB mailnex .env; env_set MYSQL_USER mailnex .env
+         env_set MYSQL_HOST mysql .env; env_set MYSQL_PORT 3306 .env
+         ok "DATABASE_URL set for the compose mysql service"; fi
+  fi
+  [ -n "$(env_get SENDING_MODE .env)" ] || { [ "$DRY" = 1 ] || env_set SENDING_MODE demo .env; }
+  [ -n "$(env_get EXTERNAL_SENDING_ENABLED .env)" ] || { [ "$DRY" = 1 ] || env_set EXTERNAL_SENDING_ENABLED false .env; }
   [ "$(stat -c %a .env 2>/dev/null || echo 600)" = 600 ] || { warn ".env was not mode 600"; run chmod 600 .env; }
   # Non-secret settings you just asked for DO get recorded, or re-running
   # with --domain after a loopback install would silently do nothing.
@@ -126,8 +161,9 @@ if [ -f .env ]; then
     fi
   fi
 elif [ "$DRY" = 1 ]; then
-  say "  would create .env (mode 600) with four fresh 32-byte secrets generated here:"
-  say "    POSTGRES_PASSWORD REDIS_PASSWORD APP_SECRET MAILBOX_ENCRYPTION_KEY"
+  say "  would create .env (mode 600) with five fresh 32-byte secrets generated here:"
+  say "    MYSQL_PASSWORD MYSQL_ROOT_PASSWORD REDIS_PASSWORD APP_SECRET MAILBOX_ENCRYPTION_KEY"
+  say "    DATABASE_URL=mysql://mailnex:<MYSQL_PASSWORD>@mysql:3306/mailnex (password not shown)"
   say "    SENDING_MODE=demo  EXTERNAL_SENDING_ENABLED=false  AUTH_REQUIRED=true  TZ=Asia/Dhaka"
   [ -n "$DOMAIN" ] && say "    APP_DOMAIN=$DOMAIN WEB_ORIGIN=https://$DOMAIN WEB_BASE_URL=https://$DOMAIN"
   [ -n "$TRACKING" ] && say "    TRACKING_DOMAIN=$TRACKING TRACKING_BASE_URL=https://$TRACKING"
@@ -149,16 +185,19 @@ SCHEDULER_TICK=on
 AI_PROVIDER=mock
 VERIFICATION_PROVIDER=mock
 EOF
-  for k in POSTGRES_PASSWORD REDIS_PASSWORD APP_SECRET MAILBOX_ENCRYPTION_KEY; do
+  for k in MYSQL_PASSWORD MYSQL_ROOT_PASSWORD REDIS_PASSWORD APP_SECRET MAILBOX_ENCRYPTION_KEY; do
     env_set "$k" "$(gen_secret)" .env; done
+  env_set MYSQL_DB mailnex .env; env_set MYSQL_USER mailnex .env
+  env_set MYSQL_HOST mysql .env; env_set MYSQL_PORT 3306 .env
+  env_set DATABASE_URL "mysql://mailnex:$(env_get MYSQL_PASSWORD .env)@mysql:3306/mailnex" .env
   [ -n "$DOMAIN" ] && { env_set APP_DOMAIN "$DOMAIN" .env
     env_set WEB_ORIGIN "https://$DOMAIN" .env; env_set WEB_BASE_URL "https://$DOMAIN" .env; }
   [ -n "$TRACKING" ] && { env_set TRACKING_DOMAIN "$TRACKING" .env
     env_set TRACKING_BASE_URL "https://$TRACKING" .env; }
   [ -n "$EMAIL" ] && env_set ACME_EMAIL "$EMAIL" .env
-  [ "$RAM" -lt 3500 ] && [ "$RAM" -gt 0 ] && { env_set PG_SHARED_BUFFERS 64MB .env
-    say "  small box: PG_SHARED_BUFFERS=64MB (the app, not Postgres, needs the RAM)"; }
-  ok ".env created, mode 600, four secrets generated here and shown to nobody"
+  [ "$RAM" -lt 3500 ] && [ "$RAM" -gt 0 ] && \
+    say "  small box: MySQL defaults are fine; the app, not the database, needs the RAM"
+  ok ".env created, mode 600, five secrets generated here and shown to nobody"
 fi
 
 say ""
@@ -177,21 +216,37 @@ else
                      || warn "$DOMAIN does not resolve yet — Caddy will retry, but fix DNS first (docs/DNS-CHECKLIST.md)"
   fi
   if [ -n "$TRACKING" ]; then
+    if have getent; then
+      TIP="$(getent hosts "$TRACKING" | awk '{print $1}' | head -1 || true)"
+      [ -n "${TIP:-}" ] && say "  DNS says $TRACKING -> $TIP (must be this box too, or no certificate)" \
+                        || warn "$TRACKING does not resolve yet — Caddy will retry, but fix DNS first (docs/DNS-CHECKLIST.md)"
+    fi
     if grep -q '^#| ' deploy/Caddyfile; then
-      if [ "$DRY" = 1 ]; then say "  would uncomment the tracking-host block in deploy/Caddyfile"
-      else sed -i 's/^#| //' deploy/Caddyfile; ok "tracking host enabled in deploy/Caddyfile ($TRACKING serves /t/* only)"; fi
+      if [ "$DRY" = 1 ]; then say "  would back up deploy/Caddyfile to deploy/Caddyfile.mailnex-backup, then uncomment the tracking-host block"
+      else
+        # deploy/Caddyfile is a TRACKED file: back it up first so this edit is
+        # reversible (cp deploy/Caddyfile.mailnex-backup deploy/Caddyfile) and
+        # visible in `git diff` instead of a silent irreversible mutation.
+        [ -f deploy/Caddyfile.mailnex-backup ] || cp deploy/Caddyfile deploy/Caddyfile.mailnex-backup
+        sed -i 's/^#| //' deploy/Caddyfile
+        ok "tracking host enabled in deploy/Caddyfile ($TRACKING serves /t/* only); original kept at deploy/Caddyfile.mailnex-backup"
+      fi
     else ok "tracking host already enabled in deploy/Caddyfile"; fi
   else warn "no tracking domain: pixels will use $DOMAIN. Fine for a pilot with tracking off; fix before volume"; fi
 fi
 # Demo mode needs the catcher, or sends fail closed instead of landing anywhere.
 MODE="$(env_get SENDING_MODE .env)"; [ -n "$MODE" ] || MODE=demo
 [ "$MODE" = demo ] && PROFILES="$PROFILES --profile demo"
+# Remember the profiles so scripts/update.sh restarts the same stack
+# (https+demo with a domain in demo mode) instead of guessing.
+if [ "$DRY" = 1 ]; then say "  would record MAILNEX_PROFILES=\"$PROFILES\" in .env for update.sh"
+elif [ -f .env ]; then env_set MAILNEX_PROFILES "$PROFILES" .env; fi
 
 say ""
 say "6. Build and start  (first build: minutes, mostly Next.js; later starts: seconds)"
 if [ "$DRY" = 1 ]; then
   say "  would run: docker compose -f docker-compose.prod.yml $PROFILES up -d --build"
-  say "  would wait: http://127.0.0.1:54000/health until {\"ok\":true} (migrations run on API boot)"
+  say "  would wait: http://127.0.0.1:54000/health until {\"ok\":true} (migrations run on API boot), then web http://127.0.0.1:53000/login"
   if [ "$SEED" = 1 ]; then say "  would run: docker compose -f docker-compose.prod.yml exec api npm run db:seed  (fictional demo data, your explicit choice)"
   else say "  would run: docker compose -f docker-compose.prod.yml exec -it api node --import tsx packages/db/src/init-owner.ts --if-missing  (ONE owner row, password prompted hidden, zero demo rows)"; fi
 else
@@ -201,6 +256,10 @@ else
     say ""; docker compose -f docker-compose.prod.yml ps || true
     say ""; docker compose -f docker-compose.prod.yml logs --tail 40 api || true
     die "API not healthy. The log above usually names it plainly. Nothing was sent anywhere."; }
+  wait_web 180 || {
+    say ""; docker compose -f docker-compose.prod.yml ps || true
+    say ""; docker compose -f docker-compose.prod.yml logs --tail 40 web || true
+    die "API is healthy but the web app is not answering. Nothing was sent anywhere."; }
   docker compose -f docker-compose.prod.yml ps
   if [ "$SEED" = 1 ]; then
     docker compose -f docker-compose.prod.yml exec -T api npm run db:seed
@@ -228,11 +287,19 @@ cat <<EOF
 
    Then, in this order:
      bash scripts/harden-vps.sh --dry-run     # firewall, fail2ban, updates
+     bash scripts/backup.sh                   # first backup, before you need it
      bash scripts/backup-scheduled.sh --dry-run
      docs/DNS-CHECKLIST.md                    # before any mailbox exists
      docs/DISASTER-RECOVERY.md                # test a restore while it is boring
 
-   Open: ${DOMAIN:+https://$DOMAIN}${DOMAIN:-http://127.0.0.1:53000 (through the SSH tunnel above)}
+   Provider SMTP reality (demo sends to Mailpit either way; this is for
+   the day you consider pilot): Hetzner blocks outbound 25/465 by default
+   on new accounts — port 587 usually works, or ask support to unblock.
+   DigitalOcean blocks SMTP ports (25/465/587) on droplets by default and
+   generally will not lift it for cold outreach — plan on an external
+   relay or a different host before pilot, not after.
+
+   Open: $([ -n "$DOMAIN" ] && echo "https://$DOMAIN" || echo "http://127.0.0.1:53000 (through the SSH tunnel above)")
    Mode: $MODE · external sending: OFF unless you changed .env yourself.
    This installer did not open a port, touch SSH, or enable sending.
 

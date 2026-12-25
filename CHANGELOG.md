@@ -5,6 +5,49 @@ Versions are build waves (11-12 Dec 2026 so far). **Every wave so far is
 demo-proven software with zero real-world sending proof** — that changes
 with the owner's mailbox, list and one small reviewed pilot, not with code.
 
+## 0.11.0 — one-command install and platform templates (25 Dec 2026)
+
+Still demo-proven only: live sending/AI paths need proof on your own
+accounts. Nothing in this release enables external sending for you —
+`SENDING_MODE=demo` and `EXTERNAL_SENDING_ENABLED=false` remain the
+default everywhere.
+
+### Added
+- One-command installer, `scripts/install.sh`: on a fresh Ubuntu/Debian
+  VPS, `curl -fsSL https://raw.githubusercontent.com/afridiofficial/mailnex/main/scripts/install.sh | bash -s -- --domain app.example.com`
+  installs Docker if needed, generates secrets on the machine into a
+  private `.env` (mode 600, never printed), and starts the stack behind
+  Caddy with automatic HTTPS. `--dry-run` previews every step first.
+- Published container image `ghcr.io/afridiofficial/mailnex` (release
+  tags such as `v0.11.0`). Set `MAILNEX_IMAGE` to pull it instead of
+  building locally; the default remains a local build.
+- Platform templates under `deploy/`: Coolify copy-paste compose
+  (`deploy/coolify/`), Dokploy blueprint (`deploy/dokploy/` —
+  compose + `template.toml` + `meta.json`), Portainer app template
+  (`deploy/portainer-template.json`), and a cloud-init first-boot file
+  (`deploy/cloud-init.yaml`). All run the same stack (MySQL, Redis,
+  worker, web, api, internal Mailpit demo catcher), publish no
+  database/Redis ports, and default to demo mode.
+- `docs/platforms.md`: compatibility matrix (VPS, Docker Compose,
+  Coolify, Dokploy, Portainer, aaPanel, cloud-init) and an honest list
+  of what is not supported yet (Kubernetes/Helm, DigitalOcean
+  Marketplace, Umbrel/CasaOS for production) and why.
+- `docs/deployment.md` restructured by platform, with per-platform
+  environment variables, TLS/domain steps, backup/update commands and
+  SMTP port notes (including DigitalOcean's outbound SMTP block and
+  Railway's Pro-only SMTP).
+
+### Fixed
+- Docker Compose now runs the database the app actually uses: the
+  `mysql` service (MySQL 8.4, `MYSQL_PASSWORD` /
+  `MYSQL_ROOT_PASSWORD`) replaces the leftover PostgreSQL service in
+  `docker-compose.yml` and `docker-compose.prod.yml`, with Redis
+  password auth, healthchecks, the Mailpit `demo` profile and the
+  Caddy `https` profile wired to the same env contract
+  (`APP_DOMAIN`, `TRACKING_DOMAIN`, `ACME_EMAIL`, `APP_SECRET`,
+  `MAILBOX_ENCRYPTION_KEY`, `REDIS_PASSWORD`).
+- Version 0.11.0 across root + workspaces.
+
 ## 0.10.0 — first open-source hardening release (25 Dec 2026)
 
 ### Added
