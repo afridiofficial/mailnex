@@ -11,7 +11,7 @@ import { agentBriefs, agentConversations, agentMessages, bookings, callNotes, db
 import { config, normalizeEmail } from "@ces/shared";
 import { ONBOARDING_TEMPLATE, PilotError, approveProposal, assignCampaignVariants, auditLog,
   blocklistCheck, bookingEmbed, bookingIcs, createProposal, decideLeadSuggestion,
-  decideProposal, dnsMonitorRun, ensureObjectionLibrary, exportRows, extractThreadReferral,
+  decideProposal, dnsMonitorRun, domainErrorOf, ensureObjectionLibrary, exportRows, extractThreadReferral,
   forecast, generateBrief, generateCallBrief, getCallBrief, getOnboarding, getSettings,
   googleCalendarStatus, importDmarc, inboxIntelligence, learningInsights, listProposals,
   listVariantAssignments, logAction, mailboxRampReview, markNoShow, mustId, operatorProposal,
@@ -20,12 +20,18 @@ import { ONBOARDING_TEMPLATE, PilotError, approveProposal, assignCampaignVariant
   totpDisable, totpEnrolStart, totpEnrolVerify, twoFactorStatus, updateOnboarding,
   updateProposal, viewProposal } from "@ces/core";
 
+// Pilot pattern: known domain errors keep their status/message; anything
+// unexpected is rethrown so index.ts answers a plain 500 and records it —
+// DB/file error text never reaches a client as a 400. Domain 5xx (e.g. the
+// deliberate 503s) still record here, as before.
 const wrap = (fn: (req: any, reply: any) => Promise<any>) => async (req: any, reply: any) => {
   try { return await fn(req, reply); }
   catch (e: any) {
-    const status = e?.status ?? 400;
-    if (status >= 500) await recordError("api", e.message, { path: req.url }).catch(() => {});
-    return reply.code(status).send({ error: e.message, code: e.code ?? "INVALID" });
+    const d = domainErrorOf(e);
+    if (!d) throw e;
+    if (d.status >= 500) await recordError("api", d.message, { path: String(req.url).split("?")[0], code: d.code }).catch(() => {});
+    return reply.code(d.status).send({ error: d.message, code: d.code,
+      ...(d.checklist !== undefined ? { checklist: d.checklist } : {}) });
   }
 };
 const demo = () => config.sendingMode === "demo";

@@ -73,7 +73,7 @@ export default function Inbox() {
   };
 
   const shown = (threads ?? []).filter((t) =>
-    filter === "all" || (filter === "me" ? t.needsthe owner : num(t.unread) > 0))
+    filter === "all" || (filter === "me" ? t.needsOwner : num(t.unread) > 0))
     // Unread money first, then newest — a badge buried at the bottom is no badge.
     .sort((a: any, b: any) => (num(b.unread) > 0 ? 1 : 0) - (num(a.unread) > 0 ? 1 : 0)
       || +new Date(b.lastAt ?? 0) - +new Date(a.lastAt ?? 0));
@@ -83,7 +83,7 @@ export default function Inbox() {
     if (!r.ok) { setErr(r.error); return; }
     await load();
   };
-  const mine = (threads ?? []).filter((t) => t.needsthe owner).length;
+  const mine = (threads ?? []).filter((t) => t.needsOwner).length;
   const intelBy = Object.fromEntries(arr(intel?.threads).map((t: any) => [t.threadId, t]));
 
   return (
@@ -130,7 +130,7 @@ export default function Inbox() {
                 <div className="row">
                   {num(t.unread) > 0 && <span className="unread-dot" aria-hidden="true" />}
                   {t.classification && <span className={cls(t.classification)}>{label(t.classification)}</span>}
-                  {t.needsthe owner && <span className="pill hot">Needs you</span>}
+                  {t.needsOwner && <span className="pill hot">Needs you</span>}
                   <SlaPill s={intelBy[t.id]?.waiting ? intelBy[t.id]?.sla : null} />
                   {intelBy[t.id]?.waiting && num(intelBy[t.id]?.urgency) >= 80 && <span className="pill bad">urgent {nfmt(intelBy[t.id].urgency)}</span>}
                   {/office|ooo/i.test(String(t.classification)) && <span className="pill blue">paused (away)</span>}
@@ -151,7 +151,7 @@ export default function Inbox() {
                 <div className="row">
                   <h3 style={{ margin: 0, fontSize: 18 }}>{open.thread.subject || "(no subject)"}</h3>
                   {open.thread.classification && <span className={cls(open.thread.classification)}>{label(open.thread.classification)}</span>}
-                  {open.thread.needsthe owner && <span className="pill hot">Needs the owner</span>}
+                  {open.thread.needsOwner && <span className="pill hot">Needs the owner</span>}
                 </div>
                 <p className="sub small">{open.thread.companyName ?? ""} {open.thread.leadEmail ? `· ${open.thread.leadEmail}` : ""}</p>
                 {open.messages.length === 0 && <p className="sub">No messages yet.</p>}

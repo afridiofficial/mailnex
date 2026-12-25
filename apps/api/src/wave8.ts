@@ -3,19 +3,25 @@
 // is the deliberately boring GET /health in index.ts. The API never shells
 // out: backups are queued request rows, worker restart is a supervised-only
 // Redis signal, and exports/logs are redacted in the service layer.
-import { ALERT_RULES, acknowledgeAlert, certificateStatus, evaluateAlerts,
+import { ALERT_RULES, acknowledgeAlert, certificateStatus, domainErrorOf, evaluateAlerts,
   generateWeeklyOpsReport, getOpsConfig, latestWeeklyOpsReport, listAlerts, listOpsJobs,
   mailnexVersion, metricsSeries, opsBackupStatus, opsExportBundle, opsLogs, opsOverview,
   pruneOps, recordError, requestBackup, restartWorker, saveOpsConfig,
   takeMetricsSnapshot, updateOpsJob, whereToRun } from "@ces/core";
 import { transactionalStatus } from "@ces/email";
 
+// Pilot pattern: known domain errors keep their status/message; anything
+// unexpected is rethrown so index.ts answers a plain 500 and records it —
+// DB/file error text never reaches a client as a 400. Domain 5xx (e.g. the
+// deliberate 503s) still record here, as before.
 const wrap = (fn: (req: any, reply: any) => Promise<any>) => async (req: any, reply: any) => {
   try { return await fn(req, reply); }
   catch (e: any) {
-    const status = e?.status ?? 400;
-    if (status >= 500) await recordError("api", e.message, { path: String(req.url).split("?")[0] }).catch(() => {});
-    return reply.code(status).send({ error: e.message, code: e.code ?? "INVALID" });
+    const d = domainErrorOf(e);
+    if (!d) throw e;
+    if (d.status >= 500) await recordError("api", d.message, { path: String(req.url).split("?")[0], code: d.code }).catch(() => {});
+    return reply.code(d.status).send({ error: d.message, code: d.code,
+      ...(d.checklist !== undefined ? { checklist: d.checklist } : {}) });
   }
 };
 

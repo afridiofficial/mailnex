@@ -148,8 +148,8 @@ test("4-step sequence at 0/3/7/14, traced claims, lint-clean, opt-out every step
 test("message headers: stable Message-ID, one-click unsubscribe, real threading", () => {
   const m = buildMessage({ from: "MailNex Owner <owner@example.com>", to: "sarah@glowstudio.com", subject: "Re: Glow Studio", text: "Hi", idempotencyKey: "enr1-step2", unsubscribeUrl: "https://go.example.com/u/abc", inReplyTo: "<root@example.com>", references: ["<root@example.com>"] });
   assert.equal(m.headers["List-Unsubscribe-Post"], "List-Unsubscribe=One-Click");
-  assert.match(m.headers["List-Unsubscribe"], /<https:\/\/go\.ownerhassan\.com\/u\/abc>, <mailto:owner@getowner\.com\?subject=unsubscribe>/);
-  assert.match(m.messageId, /^<[a-f0-9]{32}@getowner\.com>$/);
+  assert.match(m.headers["List-Unsubscribe"], /<https:\/\/go\.example.com\/u\/abc>, <mailto:owner@example.com\?subject=unsubscribe>/);
+  assert.match(m.messageId, /^<[a-f0-9]{32}@example.com>$/);
   assert.equal(m.headers["In-Reply-To"], "<root@example.com>");
   assert.equal(m.headers["References"], "<root@example.com>");
   assert.equal(m.headers["X-Idempotency-Key"], "enr1-step2");
@@ -209,7 +209,7 @@ test("proof is used only when the owner supplied it, and carries its ID", () => 
   const withProof = buildDemoSequence({ company: "Glow Studio", painPoints: shopify.painPoints, painPointIds: shopify.painPointIds, offer: "I fix tracking", proof: { id: "proof:client-a", text: "For one Shopify beauty brand, server events recovered orders Meta had been missing" }, bookingUrl: "https://example.com/book" });
   assert.ok(withProof[2].claimTrace.includes("proof:client-a"));
   assert.match(withProof[2].body, /not promising Glow Studio the same number/);
-  assert.match(withProof[2].body, /ownerhassan\.com\/book/);
+  assert.match(withProof[2].body, /example.com\/book/);
   assert.doesNotMatch(withProof[0].body, /https?:\/\//, "step 1 stays link-free");
 });
 

@@ -115,6 +115,7 @@ export function planSweep(input: {
   remindersDue?: { id: string; dueAt: Date | string; sentAt?: Date | string | null; bookingStatus?: string; startsAt?: Date | string }[];
   bookingsUpcoming?: { id: string; startsAt: Date | string; status: string; reminderKinds?: string[] }[];
   queuedMessages?: { id: string; createdAt: Date | string; status: string }[];
+  sendingMessages?: { id: string; createdAt: Date | string; status: string; leadId?: string | null }[];
   enrollmentsStuck?: { id: string; nextSendAt?: Date | string | null; status: string }[];
   workerHeartbeatAt?: Date | string | null; deadLetters24h?: number;
   reminderSequence?: { kind: string; offsetHours: number; enabled: boolean }[];
@@ -142,6 +143,17 @@ export function planSweep(input: {
   for (const m of input.queuedMessages ?? [])
     if (m.status === "queued" && ageMin(m.createdAt) > 30)
       out.push({ kind: "message_stuck_task", id: m.id, message: `A message sat "queued" for ${Math.round(ageMin(m.createdAt))} min. NOT auto-resent (that is how double-sends happen) — a task asks the owner/the Sent-folder check to confirm. Live Sent check needs IMAP.` });
+  // Crash after the claim-before-send insert (worker index.ts) leaves the row
+  // "sending" forever: the send may or may not have reached SMTP, so this is
+  // NEVER auto-resent or auto-requeued — only an owner task to check the
+  // Sent folder / provider first. createdAt is the claim time (a reclaimed
+  // failed row keeps its first-attempt time, so age can overstate; a task is
+  // the safe false positive, a resend is not).
+  for (const m of input.sendingMessages ?? [])
+    if (isStaleSending(m, now))
+      out.push({ kind: "message_sending_stale_task", id: m.id,
+        data: { ...(m.leadId ? { leadId: m.leadId } : {}), ageMinutes: Math.round(ageMin(m.createdAt)) },
+        message: `A message has sat "sending" for ${Math.round(ageMin(m.createdAt))} min — the worker may have crashed after claiming it, before or after SMTP accepted it. NOT auto-resent and NOT requeued (that is how double-sends happen) — a task asks the owner to check the Sent folder/provider, then mark it sent or failed deliberately.` });
   for (const e of input.enrollmentsStuck ?? [])
     if (e.status === "active" && !e.nextSendAt)
       out.push({ kind: "enrollment_reschedule", id: e.id, message: "Active enrollment with no next send time (crash mid-schedule). Put back in front of the scheduler; gates still decide." });
@@ -152,6 +164,96 @@ export function planSweep(input: {
   if ((input.deadLetters24h ?? 0) >= 5)
     out.push({ kind: "dead_letters_alert", data: { count: input.deadLetters24h }, message: `${input.deadLetters24h} jobs dead-lettered in 24h. Something is systematically wrong; read the newest error before scaling anything.` });
   return out;
+}
+
+// --- v0.10.0 hardening: pure validators + error classification -------------
+// Kept here (pure, DB-free) so API routes and unit tests share one truth.
+
+/** Minutes a claimed ("sending") message may sit before the sweeper tasks
+ *  the owner. SMTP hand-off is seconds; 30 min means crash, not slow. */
+export const STALE_SENDING_MINUTES = 30;
+export function isStaleSending(
+  m: { status: string; createdAt: Date | string }, now = new Date(),
+  thresholdMinutes = STALE_SENDING_MINUTES): boolean {
+  if (m.status !== "sending") return false;
+  const age = (+now - +new Date(m.createdAt)) / 60e3;
+  return Number.isFinite(age) && age > thresholdMinutes;
+}
+
+/** Known domain error (PilotError/OfferError shape: integer HTTP status +
+ *  owner-facing message + code) vs unexpected. API wraps return the domain
+ *  error as-is and RETHROW everything else, so the generic handler answers
+ *  a plain 500 and records it — DB/file error text never reaches a client.
+ *  Structural on purpose: importing PilotError here would pull the DB into
+ *  this pure module. A status outside 400-599 is not a domain error. */
+export interface DomainError { status: number; message: string; code: string; checklist?: unknown }
+export function domainErrorOf(e: unknown): DomainError | null {
+  if (!e || typeof e !== "object") return null;
+  const { status, message, code, checklist } = e as Record<string, unknown>;
+  if (typeof status !== "number" || !Number.isInteger(status) || status < 400 || status > 599) return null;
+  if (typeof message !== "string" || !message) return null;
+  return { status, message, code: typeof code === "string" && code ? code : "INVALID",
+    ...(checklist !== undefined ? { checklist } : {}) };
+}
+
+/** Pipeline stages: the 8 board stages (web pipeline + dashboard ALL_STAGES)
+ *  plus won_pending_onboarding, which proposal-accept sets internally. */
+export const DEAL_STAGES = ["replied", "qualified", "call_booked", "call_done",
+  "proposal_sent", "won", "lost", "nurture", "won_pending_onboarding"] as const;
+/** Owner tasks are only ever open or done (agent update_task enum agrees). */
+export const TASK_STATUSES = ["open", "done"] as const;
+
+export type Validated<T> = { ok: true; value: T } | { ok: false; error: string };
+const bad = (error: string): Validated<never> => ({ ok: false, error });
+
+export function validateDealPatch(body: any): Validated<{ stage?: string; valueUsd?: string }> {
+  const out: { stage?: string; valueUsd?: string } = {};
+  if (body?.stage !== undefined && body?.stage !== null) { // null = absent, as before
+    if (!(DEAL_STAGES as readonly string[]).includes(body.stage))
+      return bad(`Stage must be one of: ${DEAL_STAGES.join(", ")}.`);
+    out.stage = body.stage;
+  }
+  if (body?.valueUsd !== undefined && body?.valueUsd !== null) {
+    const v = typeof body.valueUsd === "number" ? body.valueUsd
+      : typeof body.valueUsd === "string" && body.valueUsd.trim() !== "" ? Number(body.valueUsd) : NaN;
+    if (!Number.isFinite(v) || v < 0) return bad("Deal value must be a number of 0 or more.");
+    out.valueUsd = String(v);
+  }
+  return { ok: true, value: out };
+}
+
+export function validateTaskPatch(body: any): Validated<{ status: string; title?: string }> {
+  const status = body?.status ?? "done"; // absent = done: the long-standing PATCH contract
+  if (!(TASK_STATUSES as readonly string[]).includes(status))
+    return bad(`Task status must be one of: ${TASK_STATUSES.join(", ")}.`);
+  if (body?.title !== undefined && (typeof body.title !== "string" || !body.title.trim()))
+    return bad("Task title must be non-empty text.");
+  return { ok: true, value: { status, ...(body?.title !== undefined ? { title: body.title } : {}) } };
+}
+
+/** Scheduler-preview numbers. Absent/empty = planner default; present but
+ *  NaN/negative/zero (spacing, horizon) is a 400, never silently planned
+ *  around; oversized values clamp (newLimit already clamped at 500). */
+export function parsePreviewParams(q: any): Validated<{
+  newLimit: number; spacingMinutes?: number; horizonDays?: number }> {
+  const num = (name: string, raw: any): Validated<number | undefined> => {
+    if (raw === undefined || raw === null || raw === "") return { ok: true, value: undefined };
+    if (typeof raw !== "number" && typeof raw !== "string") return bad(`${name} must be a number.`);
+    const v = Number(raw);
+    if (!Number.isFinite(v)) return bad(`${name} must be a number.`);
+    return { ok: true, value: v };
+  };
+  const nl = num("newLimit", q?.newLimit); if (!nl.ok) return nl;
+  if (nl.value !== undefined && nl.value < 0) return bad("newLimit must be 0 or more.");
+  const sp = num("spacingMinutes", q?.spacingMinutes); if (!sp.ok) return sp;
+  if (sp.value !== undefined && sp.value <= 0) return bad("spacingMinutes must be more than 0.");
+  const hz = num("horizonDays", q?.horizonDays); if (!hz.ok) return hz;
+  if (hz.value !== undefined && hz.value <= 0) return bad("horizonDays must be more than 0.");
+  return { ok: true, value: {
+    newLimit: Math.min(Math.floor(nl.value ?? 100), 500),
+    ...(sp.value !== undefined ? { spacingMinutes: Math.min(sp.value, 1440) } : {}),
+    ...(hz.value !== undefined ? { horizonDays: Math.min(hz.value, 90) } : {}),
+  } };
 }
 
 /** Cost per booked call with the sample size attached (S3-9). Refuses to

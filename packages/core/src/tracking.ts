@@ -134,7 +134,7 @@ export function ownLinkKind(url: string): LinkKind | null {
   if (/unsubscribe|\/u\//i.test(url)) return null;
   if (/\/a\/[A-Za-z0-9_-]+/.test(url) || /\/api\/public\/audit\//.test(url)) return "audit";
   if (/(^|\/)book(\b|\/|\?)/.test(url)) return "booking";
-  if (/ownerhassan\.com/i.test(url)) return "site";
+  try { const h = new URL(url).hostname.toLowerCase(); if (h === "example.com" || h === "www.example.com") return "site"; } catch { /* not a URL */ }
   return null;
 }
 

@@ -9,6 +9,11 @@ export { schema };
 // MySQL (aaPanel) from 0.9.3. Datetimes stored UTC: pool timezone 'Z' +
 // app-side Date defaults in schema.ts. utf8mb4_unicode_ci makes LIKE/=
 // case-insensitive, matching the old ILIKE use.
+// Demo keeps a known local default so a fresh checkout boots; pilot/live
+// must set DATABASE_URL (shared config validation also refuses to start).
+const sendingMode = (process.env.SENDING_MODE ?? "demo").trim().toLowerCase();
+if (!process.env.DATABASE_URL && sendingMode !== "demo")
+  throw new Error("DATABASE_URL must be set when SENDING_MODE is pilot or live");
 export const pool = mysql.createPool({
   uri: process.env.DATABASE_URL ?? "mysql://mailnex:mailnex_local_only@127.0.0.1:3306/mailnex",
   connectionLimit: 10, timezone: "Z", charset: "utf8mb4",

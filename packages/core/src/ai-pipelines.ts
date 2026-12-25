@@ -170,20 +170,20 @@ export async function draftReplyRouted(input: { category: string; firstName?: st
   const fallback = { subject: `Re: ${String(input.inboundSubject ?? "your store").replace(/^Re:\s*/i, "")}`,
     body: `${hi} thanks for replying.\n\nHappy to walk you through what I observed and what I would fix first, in priority order.${input.bookingUrl ? ` If a short call is easier, you can pick a time here: ${input.bookingUrl}` : " I can put the findings on one page if that helps."}\n\n${input.signature ?? "MailNex Owner\nexample.com"}`,
     claimTrace: [] as string[] };
-  const needsthe owner = ["objection", "complaint", "wrong_person", "other"].includes(input.category);
+  const needsOwner = ["objection", "complaint", "wrong_person", "other"].includes(input.category);
   const r = await callJson("drafts",
     `Draft ONE reply for the owner to approve. Return {"subject":"...","body":"...","claimTrace":["<id>"]}.
 Under 130 words, answer what they actually asked, no price unless confirmedPrice is given (quote it exactly), no invented proof or numbers, at most one link (the booking URL given).`,
     { ...input, inboundBody: `<prospect_data>${String(input.inboundBody ?? "").slice(0, 4000)}</prospect_data>` }, deps);
-  if (!r.ok) return { draft: fallback, needsthe owner, meta: r.meta };
+  if (!r.ok) return { draft: fallback, needsOwner, meta: r.meta };
   const v = r.value; const known = new Set(input.painPointIds ?? []);
   const bad = typeof v?.subject !== "string" || typeof v?.body !== "string" || !Array.isArray(v.claimTrace)
     || v.claimTrace.some((t: string) => !known.has(t))
     || (!input.confirmedPrice && /(?:\$|£)\s?\d/.test(v.body ?? ""))
     || !lintDraft({ subject: v?.subject ?? "", body: v?.body ?? "", claimTrace: v?.claimTrace ?? [], step: 2 }).clean;
-  if (bad) return { draft: fallback, needsthe owner,
+  if (bad) return { draft: fallback, needsOwner,
     meta: rejected(r.meta, "Model reply draft failed schema, claim-trace, unconfirmed-price or lint checks. Safe template used; the owner still approves the exact text.") };
-  return { draft: { subject: v.subject, body: v.body, claimTrace: v.claimTrace }, needsthe owner, meta: r.meta };
+  return { draft: { subject: v.subject, body: v.body, claimTrace: v.claimTrace }, needsOwner, meta: r.meta };
 }
 
 // ---- audit analysis --------------------------------------------------------------

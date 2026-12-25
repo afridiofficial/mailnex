@@ -11,8 +11,9 @@ import { db, automationActions, bookings, campaigns, companies, deadLetters, dea
 import { config, normalizeEmail, QUEUES } from "@ces/shared";
 import { analyzeImport, analyzeProductsJson, auditHtml, auditPdpHtml, canEnroll, costPerCall, fetchAudit,
   fetchPdp, fetchProductsJson, getVerifier, healthDecisions, invalidRate, isSuppressedIn, latestVerifications, logAction, logEvent,
-  mergeAuditDepth, nextMailboxState, parseCsvText, parseXlsx, planFromDb, planSweep, planUndo, queues, RULE_FLOORS,
-  markDealWon, polishWeeklyReport, scoreLead, serializePlan, speedBasics, suppressionCheck, suppressionSets, validateRules, weeklyReportDraft } from "@ces/core";
+  mergeAuditDepth, nextMailboxState, parseCsvText, parsePreviewParams, parseXlsx, planFromDb, planSweep, planUndo, queues, RULE_FLOORS,
+  markDealWon, polishWeeklyReport, scoreLead, serializePlan, speedBasics, suppressionCheck, suppressionSets, validateDealPatch,
+  validateRules, validateTaskPatch, weeklyReportDraft, DEAL_STAGES } from "@ces/core";
 import { MAILBOX_PRESETS, testImapConnection, createSmtpProvider } from "@ces/email";
 
 const bool = (v: any) => v === true || v === "1" || v === "true";
@@ -21,9 +22,11 @@ export async function registerWave(app: any) {
   // ---- S3-8 campaign / scheduler preview (same planner as the worker) ----
   const preview = async (req: any, campaignId?: string) => {
     const q = { ...(req.query ?? {}), ...(req.body ?? {}) };
-    const r = await planFromDb({ campaignId, includeNew: bool(q.includeNew), newLimit: Math.min(Number(q.newLimit ?? 100), 500) },
-      { demoWindowOverride: bool(q.demoWindowOverride), spacingMinutes: q.spacingMinutes ? Number(q.spacingMinutes) : undefined,
-        horizonDays: q.horizonDays ? Number(q.horizonDays) : undefined, limitNewToCapacity: q.limitNewToCapacity === undefined ? true : bool(q.limitNewToCapacity) });
+    const p = parsePreviewParams(q); // NaN/negative preview numbers are a 400, not a plan
+    if (!p.ok) throw Object.assign(new Error(p.error), { status: 400, statusCode: 400, code: "INVALID" });
+    const r = await planFromDb({ campaignId, includeNew: bool(q.includeNew), newLimit: p.value.newLimit },
+      { demoWindowOverride: bool(q.demoWindowOverride), spacingMinutes: p.value.spacingMinutes,
+        horizonDays: p.value.horizonDays, limitNewToCapacity: q.limitNewToCapacity === undefined ? true : bool(q.limitNewToCapacity) });
     return { ...serializePlan(r), campaignId: campaignId ?? null,
       columns: "who (email) / what (step+subject) / when (sendAt UTC + prospect local) / which mailbox / lane; skipped carries the plain reason" };
   };
@@ -222,8 +225,8 @@ export async function registerWave(app: any) {
 
   // ---- Pipeline / tasks ----------------------------------------------------
   app.post("/api/deals", async (req: any, reply: any) => {
-    const b = z.object({ leadId: z.string().uuid().optional(), stage: z.string().default("replied"),
-      valueUsd: z.number().min(0).optional(), notes: z.string().optional() }).safeParse(req.body);
+    const b = z.object({ leadId: z.string().uuid().optional(), stage: z.enum(DEAL_STAGES).default("replied"),
+      valueUsd: z.number().finite().min(0).optional(), notes: z.string().optional() }).safeParse(req.body);
     if (!b.success) return reply.code(400).send({ error: "Check the deal values." });
     const [d] = await db.insert(deals).values({ ...b.data, valueUsd: b.data.valueUsd != null ? String(b.data.valueUsd) : undefined }).returning();
     return d;
@@ -232,8 +235,12 @@ export async function registerWave(app: any) {
     const [before] = await db.select().from(deals).where(eq(deals.id, req.params.id));
     if (!before) return reply.code(404).send({ error: "Deal not found." });
     const b = req.body ?? {};
-    const [d] = await db.update(deals).set({ stage: b.stage ?? before.stage, notes: b.notes ?? before.notes,
-      valueUsd: b.valueUsd != null ? String(b.valueUsd) : before.valueUsd }).where(eq(deals.id, before.id)).returning();
+    const v = validateDealPatch(b); // stage enum + finite value >= 0, or 400
+    if (!v.ok) return reply.code(400).send({ error: v.error, code: "INVALID" });
+    if (b.notes !== undefined && b.notes !== null && typeof b.notes !== "string")
+      return reply.code(400).send({ error: "Deal notes must be text.", code: "INVALID" });
+    const [d] = await db.update(deals).set({ stage: v.value.stage ?? before.stage, notes: b.notes ?? before.notes,
+      valueUsd: v.value.valueUsd ?? before.valueUsd }).where(eq(deals.id, before.id)).returning();
     // Shared with the agent (packages/core/src/pipeline.ts): a client is
     // suppressed person + domain and sequences finish, whoever marks the win.
     const clientSuppression = d.stage === "won" && before.stage !== "won"
@@ -252,7 +259,9 @@ export async function registerWave(app: any) {
     return t;
   });
   app.patch("/api/tasks/:id", async (req: any, reply: any) => {
-    const [t] = await db.update(tasks).set({ status: req.body?.status ?? "done", title: req.body?.title })
+    const v = validateTaskPatch(req.body ?? {}); // status open|done, or 400
+    if (!v.ok) return reply.code(400).send({ error: v.error, code: "INVALID" });
+    const [t] = await db.update(tasks).set({ status: v.value.status, title: v.value.title })
       .where(eq(tasks.id, req.params.id)).returning();
     return t ?? reply.code(404).send({ error: "Task not found." });
   });
@@ -289,7 +298,7 @@ export async function registerWave(app: any) {
   app.post("/api/audit/deep", async (req: any, reply: any) => {
     const b = req.body ?? {}; const url = String(b.url ?? "");
     const fixture = b.html || b.productsJson || b.pdpHtml;
-    if (config.sendingMode === "demo" && !/ownerhassan\.com/.test(url) && !fixture)
+    if (config.sendingMode === "demo" && !/example.com/.test(url) && !fixture)
       return reply.code(400).send({ error: "Demo environment: live audit is limited to example.com (your own site), or pass fixture html/productsJson/pdpHtml. Prospect audits unlock with your uploaded list in pilot." });
     try {
       const base = b.html ? auditHtml(String(b.html), url || "https://fixture.test/") : await fetchAudit(url);

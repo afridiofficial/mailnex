@@ -309,28 +309,77 @@ export async function suppressionCsv() {
     note: "Take this with you if you ever leave MailNex. A do-not-email list belongs to the people on it, not the tool." };
 }
 const SUP_REASONS = ["unsubscribed", "hard_bounce", "complaint", "manual", "client", "competitor", "do_not_contact"];
+/** Normalise a suppression domain, or null if it could never match a real
+ *  sender domain. A garbage domain row suppresses nobody while looking like
+ *  protection, so format is validated, not just lowercased. Mirrors the
+ *  single-add route (index.ts): scheme/www/path stripped, dot + TLD required. */
+export function cleanSuppressionDomain(raw: any): string | null {
+  if (typeof raw !== "string") return null;
+  const d = raw.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/[/?#].*$/, "")
+    .replace(/:\d+$/, "").replace(/\.$/, "").replace(/^www\./, "");
+  if (!d || d.length > 253 || d.includes("@") || d.includes("..")) return null;
+  const labels = d.split(".");
+  if (labels.length < 2 || labels.some((l) => !l || l.length > 63
+    || !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(l))) return null;
+  if (!/^([a-z]{2,}|xn--[a-z0-9-]+)$/.test(labels.at(-1)!)) return null;
+  return d;
+}
+/** One import row, decided purely. An email row never also suppresses its
+ *  domain column (exports often carry both; whole-domain suppression must be
+ *  its own deliberate row) — but that is now reported, never silent. */
+export function planSuppressionRow(email: string, rawDomain: string): {
+  action: "email" | "domain" | "skip"; domain: string | null;
+  invalidRow: boolean; invalidDomain: boolean; domainNotImported: boolean;
+  problems: { email?: string; domain?: string; reason: string }[];
+} {
+  const hasDomain = !!rawDomain?.trim();
+  const domain = hasDomain ? cleanSuppressionDomain(rawDomain) : null;
+  const base = { domain: null as string | null, invalidRow: false, invalidDomain: false,
+    domainNotImported: false, problems: [] as { email?: string; domain?: string; reason: string }[] };
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
+    return { ...base, action: "skip", invalidRow: true,
+      problems: [{ email, ...(hasDomain ? { domain: rawDomain.trim() } : {}), reason: "invalid email" }] };
+  if (email) {
+    if (!hasDomain) return { ...base, action: "email" };
+    if (!domain) return { ...base, action: "email", invalidDomain: true,
+      problems: [{ email, domain: rawDomain.trim(), reason: "invalid domain (email suppression kept)" }] };
+    return { ...base, action: "email", domainNotImported: true,
+      problems: [{ email, domain, reason: "domain not imported: row kept as email suppression only — import the domain on its own row to suppress the whole domain" }] };
+  }
+  if (!hasDomain) return { ...base, action: "skip", invalidRow: true,
+    problems: [{ reason: "no email or domain" }] };
+  if (!domain) return { ...base, action: "skip", invalidRow: true, invalidDomain: true,
+    problems: [{ domain: rawDomain.trim(), reason: "invalid domain" }] };
+  return { ...base, action: "domain", domain };
+}
 export async function importSuppressions(body: any = {}, actor = "owner") {
   const { rows } = parseCsvText(String(body.csv ?? ""));
   if (!rows.length) throw new PilotError("No rows found. Expected a CSV with email and/or domain columns.");
-  let added = 0, already = 0, invalid = 0; const problems: any[] = [];
+  let added = 0, already = 0, invalid = 0, invalidDomains = 0, domainsNotImported = 0;
+  const problems: any[] = [];
   for (const [i, r] of rows.entries()) {
     const get = (...ks: string[]) => { const k = Object.keys(r).find((x) => ks.includes(x.toLowerCase().trim())); return k ? r[k]?.trim() : ""; };
     const email = get("email", "email address", "e-mail")?.toLowerCase();
-    const domain = get("domain")?.toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+    const plan = planSuppressionRow(email, get("domain") ?? "");
+    if (plan.invalidRow) invalid++;
+    if (plan.invalidDomain) invalidDomains++;
+    if (plan.domainNotImported) domainsNotImported++;
+    for (const p of plan.problems) problems.push({ row: i + 2, ...p });
+    if (plan.action === "skip") continue;
     const rawReason = get("reason", "status", "type")?.toLowerCase().replace(/[\s-]/g, "_");
     const reason = (SUP_REASONS.includes(rawReason) ? rawReason
       : /unsub|opt.?out/.test(rawReason) ? "unsubscribed" : /bounce|invalid/.test(rawReason) ? "hard_bounce"
       : /spam|complaint/.test(rawReason) ? "complaint" : "manual") as any;
-    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { invalid++; problems.push({ row: i + 2, email, reason: "invalid email" }); continue; }
-    if (!email && !domain) { invalid++; continue; }
-    const inserted = await db.insert(suppressions).values({ email: email || null, domain: email ? null : domain,
+    const inserted = await db.insert(suppressions).values({
+      email: plan.action === "email" ? email : null,
+      domain: plan.action === "domain" ? plan.domain : null,
       reason, note: (get("note", "notes") || "Imported suppression list").slice(0, 400) })
       .onConflictDoNothing().returning();
     inserted.length ? added++ : already++;
-    if (email) await db.update(leads).set({ status: "suppressed" }).where(eq(leads.email, email));
+    if (plan.action === "email") await db.update(leads).set({ status: "suppressed" }).where(eq(leads.email, email));
   }
-  await logAction("suppressions.imported", { added, already, invalid }, actor);
-  return { added, already, invalid, problems: problems.slice(0, 30),
+  await logAction("suppressions.imported", { added, already, invalid, invalidDomains, domainsNotImported }, actor);
+  return { added, already, invalid, invalidDomains, domainsNotImported, problems: problems.slice(0, 30),
     note: "Imported suppressions bind immediately: enrolment, scheduler and the final send check all read this table. Unsubscribe/complaint/hard-bounce rows stay immutable." };
 }
 

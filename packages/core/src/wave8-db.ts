@@ -264,7 +264,7 @@ export async function collectOps(now = new Date()) {
   const security = securityPosture({ demo: demo(), sendingMode: config.sendingMode, publicUrl,
     trustProxyDescription: proxyTrust.description, trustProxyWarning: proxyTrust.warning,
     mailPublicUrlProblem: mailBase.problem, mailPublicBase: mailBase.base, mailWebBase: mailBase.webBase,
-    nodeEnv: process.env.NODE_ENV ?? null, authRequired: process.env.AUTH_REQUIRED === "true",
+    nodeEnv: process.env.NODE_ENV ?? null, authRequired: config.authRequired,
     twoFactorEnabled: !!dbPart?.twoFactorEnabled, cookieSecureNow: cookieSecure(process.env),
     appSecretSet: hasAppSecret(),
     externalSendingEnabled: config.externalSendingEnabled && !!dbPart?.profile?.externalSendingEnabled,
@@ -339,7 +339,7 @@ export async function opsOverview(now = new Date()) {
       retentionDays: c.cfg.metricsRetentionDays },
     config: c.cfg,
     environment: { nodeEnv: process.env.NODE_ENV ?? null, publicUrl: process.env.PUBLIC_URL ?? process.env.PUBLIC_BASE_URL ?? null,
-      apiHost: process.env.API_HOST ?? "127.0.0.1", authRequired: process.env.AUTH_REQUIRED === "true",
+      apiHost: process.env.API_HOST ?? "127.0.0.1", authRequired: config.authRequired,
       appSecretSet: hasAppSecret(), backupDirConfigured: !!process.env.BACKUP_DIR?.trim(),
       note: "Flags and public facts only. No environment VALUE that could be a secret is ever in this response." },
   };

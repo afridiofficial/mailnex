@@ -5,6 +5,42 @@ Versions are build waves (11-12 Dec 2026 so far). **Every wave so far is
 demo-proven software with zero real-world sending proof** — that changes
 with the owner's mailbox, list and one small reviewed pilot, not with code.
 
+## 0.10.0 — first open-source hardening release (25 Dec 2026)
+
+### Added
+- GitHub Actions CI: typecheck + full test suite on push/PR (Node 22,
+  no services needed; the Redis race test skips cleanly when absent).
+- Fail-closed config validation: strict boolean parsing (an
+  `AUTH_REQUIRED=True` typo can no longer disable auth), unknown
+  `SENDING_MODE` refuses startup, `demoMode` derived from the mode,
+  ports validated, `DATABASE_URL` required outside demo, encryption
+  key length checked. Bad config exits with the variable named.
+- Campaigns/drafts search API: `GET /api/campaigns?q&status&limit&offset`
+  and `GET /api/drafts?q&status&kind&campaignId&leadId&limit&offset`,
+  `?meta=1` totals, `x-total-count` header. No params = old response.
+- Stale-"sending" sweep: a message stuck in `sending` >30 min (crash
+  after claim) now creates an owner task. Never auto-resent/requeued.
+
+### Fixed
+- Sanitization artifact from the open-source export broke the build:
+  `needsOwner` identifier and personal-domain references genericized;
+  typecheck, tests and web build restored.
+- API error wrappers (wave6/7/8 + campaign create) no longer leak raw
+  DB/file errors as 400; unexpected errors return a plain 500 and are
+  recorded in Ops. Token path segments masked in error records.
+- `/health` DB/Redis probes time out after 1s (503 instead of hanging).
+- Validation: deal stage/value, task status, campaign-preview params,
+  and suppression-import domain format are now checked; invalid
+  suppression domains are reported, never silently dropped.
+- Redis test skip path disconnects instead of hanging ~3 minutes.
+- Ops auth reporting uses the same strict boolean parsing as enforcement.
+
+### Changed
+- `DEMO_MODE` removed from `.env.example` (it was read by no code;
+  `SENDING_MODE` is the only switch, old values are ignored).
+- Version 0.10.0 across root + workspaces. Still demo-proven only:
+  live sending/AI paths need proof on your own accounts.
+
 ## 0.9.3-mysql — aaPanel MySQL, no Docker, no PostgreSQL (15 Dec 2026)
 - Login redirect fix (15 Dec, seen live on the owner's VPS): behind aaPanel
   the web app could redirect visitors to `localhost:53000/login`.

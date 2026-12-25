@@ -7,8 +7,9 @@
 Prospects, store audits, AI-assisted drafts you approve, guarded sending,
 replies, and built-in booking — in one dashboard, on your own machine.
 
+[![CI](https://github.com/afridiofficial/mailnex/actions/workflows/ci.yml/badge.svg)](https://github.com/afridiofficial/mailnex/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.9.3-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.10.0-informational.svg)](CHANGELOG.md)
 [![Node](https://img.shields.io/badge/Node-22%2B-339933.svg?logo=node.js&logoColor=white)](docs/installation.md)
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED.svg?logo=docker&logoColor=white)](docs/installation.md)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
@@ -31,7 +32,7 @@ mail lands in a local [Mailpit](https://mailpit.axllent.org/) inbox — so you
 can explore the full pipeline safely before connecting anything real.
 
 > [!IMPORTANT]
-> **Status: 0.9.3 (MySQL / aaPanel build).** Feature-complete in demo according
+> **Status: 0.10.0 (MySQL / aaPanel build).** Feature-complete in demo according
 > to the bundled changelog and test suites. Live mailbox, AI-provider, and
 > real-world sending paths still need proof on your own accounts — treat this
 > as a serious self-hosted project to evaluate, not a hosted product.
@@ -47,6 +48,7 @@ can explore the full pipeline safely before connecting anything real.
 | 📥 **Replies to revenue** | Inbox/reply handling, pipeline stages, proposals, and a built-in booking page (`/book`) with availability, slots, `.ics` invites, and manage/cancel tokens. |
 | 🤖 **Operator agent with guardrails** | Read / write-safe / confirm-first tools, approval cards for dangerous actions, and a never-list: no bypassing gates, revealing secrets, or enabling external sending. |
 | 📊 **Deliverability honesty** | Open/click tracking is off by default; events are classified (human-likely vs. Apple MPP, Gmail proxy, security scanners), and unmeasured is reported as unmeasured — never a fake 0%. |
+| 🔎 **Searchable API** | Campaigns and drafts support server-side `?q&status&limit&offset` filtering (drafts also `kind/campaignId/leadId`), with `?meta=1` totals — same pattern as prospects. |
 | ⚙️ **Ops built in** | Health checks, alerts with runbooks, backups, redacted logs, security posture, and deployment guides for Docker, a VPS, and aaPanel. |
 
 ## 🆚 Why not a SaaS outreach tool?

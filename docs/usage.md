@@ -29,3 +29,13 @@
 The bundled offers, sequences, and copy are editable examples. Replace names,
 prices, proof, and claims with your own verified information before any real
 use — MailNex is designed to flag unconfirmed claims rather than invent proof.
+
+## Search API
+
+List endpoints filter server-side; no parameters returns the original
+array, `?meta=1` returns `{rows,total,limit,offset,hasMore}`:
+
+- `GET /api/leads?q&status&niche&country&platform&listTag&minScore&limit&offset`
+- `GET /api/campaigns?q&status&limit&offset` (status: draft|active|paused|completed)
+- `GET /api/drafts?q&status&kind&campaignId&leadId&limit&offset`
+  (status: pending_approval|approved|rejected|sent; invalid status → 400)

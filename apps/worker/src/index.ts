@@ -1,12 +1,17 @@
+// @ces/shared first: importing it parses the environment fail-closed
+// (parseConfig), so a bad .env stops the worker before anything else loads.
+import { config, QUEUES, normalizeEmail, validateConfig } from "@ces/shared";
 import { Worker } from "bullmq"; import crypto from "node:crypto";
 import { eq, desc, inArray, and, gte, isNull, lte } from "drizzle-orm";
 import { db, messages, aiRuns, ownerProfile, leads, companies, drafts, offers, audits, campaigns, enrollments, threads, suppressions, tasks, mailboxes, domains, publicTokens, outbox, deadLetters, bookings, reminders, classifications, deals, sequenceSteps, variantAssignments } from "@ces/db";
-import { config, QUEUES, normalizeEmail } from "@ces/shared";
 import { redisConnection, suppressionCheck, logEvent, logAction, queues, canSend, finalCheck, auditHtml, scoreLead, lintDraft, draftConfidence, classifyInbound, autoActionFor, isInSendWindow, countryTimezone, chooseMailbox, evaluateRules } from "@ces/core";
 import { getSender } from "@ces/email";
 import { getAi, buildDemoSequence } from "@ces/ai";
 import { analyzeAuditRouted, canEnroll, classifyReplyRouted, draftReplyRouted, generateSequence, homepageExtras, latestVerifications, buildHtmlAlternative, getSettings, hasAppSecret, notify, stepFromIdempotencyKey, trackingBaseUrl, resolveMailPublicBase, unsubscribeUrl, unsubscribePageUrl, applyOooPause, extractThreadReferral, subjectStyle, wave6Tick, wave7Tick, wave8Tick, emitWebhook } from "@ces/core";
 import { advanceEnrollment, runDueFollowups, runHealthDaily, runImapSweep, runSweep, runVerification } from "./jobs.ts";
+// Fail fast on a bad environment (strict booleans, known SENDING_MODE,
+// real ports, DATABASE_URL required outside demo) with the variable named.
+try{ validateConfig(); }catch(e:any){ console.error("[mailnex] Worker refusing to start: "+e.message); process.exit(1); }
 const connection=redisConnection(); const ai=getAi(); const workers:Worker[]=[];
 const sha=(s:string)=>crypto.createHash("sha256").update(s).digest("hex");
 function work(name:string,fn:(job:any)=>Promise<any>){
@@ -261,7 +266,7 @@ work(QUEUES.replySync,async job=>{
   if(cls.category==="wrong_person") await extractThreadReferral(thread.id).catch(()=>{}); // pending suggestion only
   if(action.suppress)await db.insert(suppressions).values({email:from,reason:action.suppress as any,note:`auto: ${cls.category}`}).onConflictDoNothing();
   const positivePlaybook=["interested","meeting_ready","asks_for_findings"].includes(cls.category);
-  if((action.needsthe owner||positivePlaybook)&&lead){ // <5-min playbook: instant notification + draft ready to REVIEW, never auto-send here
+  if((action.needsOwner||positivePlaybook)&&lead){ // <5-min playbook: instant notification + draft ready to REVIEW, never auto-send here
     await db.insert(tasks).values({leadId:lead.id,title:`${cls.category}: reply from ${from} - you approve the answer`});
     const rd=await draftReplyRouted({category:cls.category,firstName:lead.firstName??undefined,inboundSubject:inbound.subject,inboundBody:inbound.body,bookingUrl:"/book"});
     await db.insert(drafts).values({leadId:lead.id,kind:"reply",subject:rd.draft.subject,body:rd.draft.body,claimTrace:rd.draft.claimTrace,
@@ -271,8 +276,8 @@ work(QUEUES.replySync,async job=>{
     if(["interested","meeting_ready","asks_for_findings"].includes(cls.category))
       await db.insert(deals).values({leadId:lead.id,stage:"replied",notes:`Auto: ${cls.category}`});
   }
-  await logAction("reply.received",{from,category:cls.category,confidence:cls.confidence,needsthe owner:action.needsthe owner,note:action.note});
-  return {category:cls.category,needsthe owner:action.needsthe owner,threadId:thread.id};
+  await logAction("reply.received",{from,category:cls.category,confidence:cls.confidence,needsOwner:action.needsOwner,note:action.note});
+  return {category:cls.category,needsOwner:action.needsOwner,threadId:thread.id};
 });
 work(QUEUES.verify,async job=>runVerification(job.data??{}));
 for(const q of [QUEUES.import,QUEUES.aiWrite])

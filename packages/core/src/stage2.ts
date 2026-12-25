@@ -420,7 +420,7 @@ export async function salesAssets(offerId?: string) {
     signatureSettings: s.stage2.signature,
     bookingEmbed: bookingEmbedAssets(webBase),
     landingHtml: landingSectionHtml(o, upsell, care, webBase),
-    landingFilename: "ownerhassan-offer-section.html",
+    landingFilename: "mailnex-offer-section.html",
     note: "Generated from the saved offer — edit the offer in Offers and every asset follows. The landing HTML is a download for you to review and paste; MailNex never deploys to example.com." };
 }
 export async function saveSignature(sig: any) {

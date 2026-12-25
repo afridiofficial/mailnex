@@ -129,7 +129,7 @@ async function assertPublicHttps(raw: string): Promise<URL> {
 }
 async function fetchCapped(u: URL, accept: string, maxBytes = 2_000_000, timeoutMs = 10_000) {
   const r = await safeFetchHttps(u.toString(), { maxBytes, timeoutMs,
-    headers: { "user-agent": "Mozilla/5.0 (compatible; the ownerHassanAudit/1.0; +https://example.com/audit-bot)",
+    headers: { "user-agent": "Mozilla/5.0 (compatible; MailNexAudit/1.0; +https://example.com/audit-bot)",
       "x-audit-contact": "example.com/audit-bot", accept } });
   return { res: { ok: r.ok, status: r.status, url: r.url }, text: r.text,
     responseMs: r.responseMs, headers: r.headers };

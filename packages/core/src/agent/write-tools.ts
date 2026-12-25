@@ -117,7 +117,7 @@ export const WRITE_TOOLS: AgentTool[] = [
     parameters: obj({ url: str("Store URL") }, ["url"]),
     description: "Run the real fetch audit (platform, tracking, CRO observations with evidence and confidence). Demo is locked to example.com; prospect audits unlock with an uploaded list in pilot.",
     handler: async (a) => {
-      if (demo() && !/ownerhassan\.com/.test(a.url))
+      if (demo() && !/example.com/.test(a.url))
         throw new ToolError("Demo environment: live audit is limited to example.com (your own site). Prospect audits unlock with your uploaded list in pilot — the agent cannot widen that lock.");
       const audit = await fetchAudit(a.url);
       await logAction("audit.completed", { url: audit.url, platform: audit.platform, via: "agent" }, "agent");

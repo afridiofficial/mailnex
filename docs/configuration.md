@@ -7,11 +7,30 @@ All configuration lives in a private `.env` file (gitignored). Start from
 
 | Variable | Meaning |
 |---|---|
-| `SENDING_MODE` | `demo` (default), `pilot`, or live modes. Stay in demo until reviewed. |
+| `SENDING_MODE` | `demo` (default), `pilot`, or `live`. Stay in demo until reviewed. Demo mode is derived from this alone — there is no `DEMO_MODE` switch (an old `.env` that still sets one is ignored; delete it). |
 | `EXTERNAL_SENDING_ENABLED` | Must stay `false` in demo. |
 | `AUTH_REQUIRED` | Keep `true` for anything beyond a throwaway local demo. |
 | `MAILBOX_ENCRYPTION_KEY` | 32+ random characters; encrypts stored mailbox credentials. |
 | `APP_SECRET` | Required before saving AI/provider keys in Settings. |
+
+## Strict parsing (fail-closed)
+
+The API and worker validate the environment at startup and refuse to start
+on a value they cannot interpret, naming the variable. A typo must never
+silently weaken a safety switch:
+
+- **Booleans** (`AUTH_REQUIRED`, `EXTERNAL_SENDING_ENABLED`) accept
+  `true`/`false` in any capitalisation, plus `1`/`0`, `yes`/`no`, `on`/`off`.
+  `AUTH_REQUIRED=True` means auth is **on**. Anything else (e.g. `ture`)
+  stops startup.
+- **`SENDING_MODE`** must be exactly `demo`, `pilot`, or `live`
+  (capitalisation is forgiven); anything else stops startup instead of
+  quietly running as demo.
+- **Ports** (`API_PORT`, `SMTP_PORT`) must be integers from 1 to 65535.
+- **`DATABASE_URL`** is required when `SENDING_MODE` is `pilot` or `live`,
+  and a known demo/placeholder credential in it is refused there. The local
+  demo default exists only so a fresh demo checkout runs.
+- **`MAILBOX_ENCRYPTION_KEY`**, when set, must be at least 32 characters.
 
 ## Services
 

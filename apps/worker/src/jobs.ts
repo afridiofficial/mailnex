@@ -129,12 +129,13 @@ export async function runHealthDaily() {
 
 export async function runSweep(redis: any) {
   const now = new Date();
-  const [undispatched, upcoming, dueReminders, queuedMsgs, stuckEnr, dl] = await Promise.all([
+  const [undispatched, upcoming, dueReminders, queuedMsgs, sendingMsgs, stuckEnr, dl] = await Promise.all([
     db.select().from(outbox).where(isNull(outbox.dispatchedAt)).limit(100),
     db.select().from(bookings).where(and(eq(bookings.status, "confirmed"), gte(bookings.startsAt, now))),
     db.select({ r: reminders, b: bookings }).from(reminders).leftJoin(bookings, eq(reminders.bookingId, bookings.id))
       .where(and(isNull(reminders.sentAt), lte(reminders.dueAt, now))).limit(50),
     db.select().from(messages).where(eq(messages.status, "queued")).limit(50),
+    db.select().from(messages).where(eq(messages.status, "sending")).limit(50),
     db.select().from(enrollments).where(and(eq(enrollments.status, "active"), isNull(enrollments.nextSendAt))).limit(50),
     db.select().from(deadLetters).where(gte(deadLetters.createdAt, new Date(+now - 86400e3))),
   ]);
@@ -145,7 +146,7 @@ export async function runSweep(redis: any) {
     outboxUndispatched: undispatched, deadLetters24h: dl.length,
     bookingsUpcoming: upcoming.map((b) => ({ ...b, reminderKinds: reminderRows.filter((r) => r.bookingId === b.id).map((r) => r.kind) })),
     remindersDue: dueReminders.map(({ r, b }) => ({ ...r, bookingStatus: b?.status, startsAt: b?.startsAt })),
-    queuedMessages: queuedMsgs, enrollmentsStuck: stuckEnr,
+    queuedMessages: queuedMsgs, sendingMessages: sendingMsgs, enrollmentsStuck: stuckEnr,
     workerHeartbeatAt: heartbeat ? new Date(heartbeat) : new Date() }); // we ARE the worker; stale check is for external monitors
   const done: string[] = [];
   for (const a of actions) {
@@ -171,6 +172,14 @@ export async function runSweep(redis: any) {
         const title = `Stuck queued message ${a.id} — confirm before any resend`;
         const [existing] = await db.select().from(tasks).where(and(eq(tasks.title, title), eq(tasks.status, "open")));
         if (!existing) await db.insert(tasks).values({ title });
+      } else if (a.kind === "message_sending_stale_task") {
+        // Ambiguous send: task only, never resend/requeue. Same open-title
+        // dedupe as stuck-queued, so repeated sweeps don't pile up tasks;
+        // closing the task while still stale re-tasks on the next sweep.
+        const title = `Stale "sending" message ${a.id} — check Sent folder before any resend`;
+        const [existing] = await db.select().from(tasks).where(and(eq(tasks.title, title), eq(tasks.status, "open")));
+        if (!existing) await db.insert(tasks).values({ title,
+          ...(a.data?.leadId ? { leadId: String(a.data.leadId) } : {}) });
       } else if (a.kind === "dead_letters_alert") {
         const title = "Dead-letter jobs piling up — read the newest error";
         const [existing] = await db.select().from(tasks).where(and(eq(tasks.title, title), eq(tasks.status, "open")));

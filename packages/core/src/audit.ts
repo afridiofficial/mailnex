@@ -135,7 +135,7 @@ export async function fetchAudit(url: string, opts: { timeoutMs?: number; maxByt
   const res = await safeFetchHttps(url, {
     timeoutMs: opts.timeoutMs ?? 10_000, maxBytes: opts.maxBytes ?? 2_000_000,
     headers: {
-      "user-agent": "Mozilla/5.0 (compatible; the ownerHassanAudit/1.0; +https://example.com/audit-bot)",
+      "user-agent": "Mozilla/5.0 (compatible; MailNexAudit/1.0; +https://example.com/audit-bot)",
       "x-audit-contact": "example.com/audit-bot",
       accept: "text/html,application/xhtml+xml",
     },

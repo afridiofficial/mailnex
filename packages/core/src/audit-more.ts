@@ -118,7 +118,7 @@ export async function fetchAuditPage(site: string, path: string) {
   const limit = auditRateLimit(base.hostname);
   if (!limit.ok) throw new Error(limit.reason);
   const r = await safeFetchHttps(u.toString(), { maxBytes: 2_000_000, timeoutMs: 10_000,
-    headers: { "user-agent": "Mozilla/5.0 (compatible; the ownerHassanAudit/1.0; +https://example.com/audit-bot)",
+    headers: { "user-agent": "Mozilla/5.0 (compatible; MailNexAudit/1.0; +https://example.com/audit-bot)",
       "x-audit-contact": "example.com/audit-bot", accept: "text/html" } });
   if (!r.ok) throw new Error(`${u.pathname} answered ${r.status} — skipped rather than guessed.`);
   return { html: r.text, url: r.url, responseMs: r.responseMs, headers: r.headers };

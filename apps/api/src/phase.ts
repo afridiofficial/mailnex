@@ -1,7 +1,7 @@
 import { z } from "zod"; import crypto from "node:crypto";
 import { eq, desc, count, and, gte, inArray } from "drizzle-orm";
 import { db, leads, companies, drafts, threads, messages, ownerProfile, offers, sessions, suppressions, audits, publicTokens, bookings, tasks, events, mailboxes, domains, campaigns, enrollments, deals, reminders, automationActions, classifications } from "@ces/db";
-import { config, normalizeEmail, QUEUES } from "@ces/shared";
+import { config, normalizeEmail, parseBooleanEnv, QUEUES } from "@ces/shared";
 import { queues, suppressionCheck, logEvent, logAction, checkDns, capacityPlan, mailboxHealthScore, fetchAudit, auditHtml, scoreLead, validateRules, clampDays, buildSeries, rateWithDenominator, aggregateCampaigns, POSITIVE, tzDayKey, ageHours, pageParams, hasAppSecret, recordTrackingEvent, checkSecondFactor, cookieSecure, clientIp } from "@ces/core";
 import { parseCsv } from "./extra.ts";
 
@@ -9,7 +9,10 @@ export const sha=(s:string)=>crypto.createHash("sha256").update(s).digest("hex")
 export function hashPassword(pw:string){const salt=crypto.randomBytes(16).toString("hex");return salt+":"+crypto.scryptSync(pw,salt,64).toString("hex")}
 export function verifyPassword(pw:string,stored:string){const [salt,h]=String(stored??"").split(":");if(!salt||!h||pw.length>200)return false;const want=Buffer.from(h,"hex");if(want.length!==64)return false;const c=crypto.scryptSync(pw,salt,64);return crypto.timingSafeEqual(c,want)}
 const attempts=new Map<string,{n:number;until:number}>();
-export const authRequired=()=>process.env.AUTH_REQUIRED==="true";
+// Strict boolean (v0.10.0): True/1/yes/on all mean auth ON — the old exact
+// "true" check silently disabled login on a capitalised typo. An
+// unrecognised value throws (startup validation catches it first).
+export const authRequired=()=>parseBooleanEnv("AUTH_REQUIRED",process.env.AUTH_REQUIRED,false);
 
 const hits=new Map<string,{n:number;reset:number}>();
 export async function registerPhase(app:any){
@@ -154,7 +157,7 @@ export async function registerPhase(app:any){
   app.post("/api/audit/run",async(req:any,reply:any)=>{
     const url=String(req.body?.url??"");
     // SPEC: in Muse demo environment, live audit is limited to the owner's own site. Uploaded prospect audits run when he provides lists + goes pilot.
-    if(config.sendingMode==="demo"&&!/ownerhassan\.com/.test(url)&&!req.body?.html)
+    if(config.sendingMode==="demo"&&!/example.com/.test(url)&&!req.body?.html)
       return reply.code(400).send({error:"Demo environment: live audit is limited to example.com (your own site), or pass fixture html. Prospect audits unlock with your uploaded list in pilot."});
     try{const result=req.body?.html?auditHtml(String(req.body.html),url||"https://fixture.test/"):await fetchAudit(url);
       await logEvent("audit.completed",{url:result.url,platform:result.platform,confidence:result.confidence});
@@ -170,7 +173,7 @@ export async function registerPhase(app:any){
     for(const r of rows){const [last]=await db.select().from(messages).where(eq(messages.threadId,r.t.id)).orderBy(desc(messages.createdAt)).limit(1);
       const inbound=await db.select({readAt:messages.readAt}).from(messages).where(and(eq(messages.threadId,r.t.id),eq(messages.direction,"inbound")));
       out.push({id:r.t.id,subject:r.t.subject,classification:r.t.classification,leadEmail:r.lead?.email,companyName:r.company?.name,
-        lastMessage:last?.bodyText?.slice(0,240),lastAt:last?.createdAt,unread:inbound.filter(m=>!m.readAt).length,needsthe owner:["interested","meeting_ready","asks_for_findings","objection","complaint"].includes(r.t.classification??"")});}
+        lastMessage:last?.bodyText?.slice(0,240),lastAt:last?.createdAt,unread:inbound.filter(m=>!m.readAt).length,needsOwner:["interested","meeting_ready","asks_for_findings","objection","complaint"].includes(r.t.classification??"")});}
     return {threads:out,unreadThreads:out.filter(t=>t.unread>0).length,unreadMessages:out.reduce((n,t)=>n+t.unread,0)};});
   app.get("/api/inbox/:id",async(req:any,reply:any)=>{const [t]=await db.select().from(threads).where(eq(threads.id,req.params.id));
     if(!t)return reply.code(404).send({error:"Thread not found"});

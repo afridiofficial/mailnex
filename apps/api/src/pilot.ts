@@ -248,7 +248,7 @@ export async function registerPilot(app: any) {
     const [d] = await db.insert(drafts).values({ leadId: lead?.id, kind: "reply", subject: r.draft.subject,
       body: r.draft.body, claimTrace: r.draft.claimTrace, status: "pending_approval",
       reviewReason: "Reply draft — the owner approves the exact text" }).returning();
-    return { draft: d, ai: r.meta, needsthe owner: true, note: "Draft only. Send it with POST /api/inbox/:id/reply and the exact final text." };
+    return { draft: d, ai: r.meta, needsOwner: true, note: "Draft only. Send it with POST /api/inbox/:id/reply and the exact final text." };
   }));
 
   // ---- notifications + digest ---------------------------------------------------------
@@ -290,7 +290,7 @@ export async function registerPilot(app: any) {
   app.post("/api/audit/full", wrap(async (req: any) => {
     const b: any = req.body ?? {}; const url = String(b.url ?? "");
     const fixture = b.html || b.pdpHtml || b.collectionHtml || b.cartHtml;
-    if (config.sendingMode === "demo" && !/ownerhassan\.com/.test(url) && !fixture)
+    if (config.sendingMode === "demo" && !/example.com/.test(url) && !fixture)
       throw new PilotError("Demo environment: live audit is limited to example.com (your own site), or pass fixture html/pdpHtml/collectionHtml/cartHtml. Prospect audits unlock with your uploaded list in pilot.");
     if (!fixture && url && !b.refresh) { const hit = await cachedAudit(url);
       if (hit) return { audit: hit, cached: true, note: "Cached within 24h — a store is not re-fetched because a button was clicked twice. refresh:true re-fetches inside the rate limit." }; }

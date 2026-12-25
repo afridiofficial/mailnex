@@ -125,22 +125,22 @@ export function classifyInbound(m: { from?: string; subject?: string; body?: str
  * manual) nothing auto-sends at all; interested and meeting-ready need the owner's eyes
  * until autopilot has earned it with approved templates.
  */
-export function autoActionFor(category: InboundClass, mode = "demo"): { stopSequence: boolean; suppress?: string; createTask?: string; needsthe owner: boolean; autoSendAllowed: boolean; note: string } {
+export function autoActionFor(category: InboundClass, mode = "demo"): { stopSequence: boolean; suppress?: string; createTask?: string; needsOwner: boolean; autoSendAllowed: boolean; note: string } {
   const auto = mode === "autopilot";
   const table: Record<InboundClass, ReturnType<typeof autoActionFor>> = {
-    hard_bounce: { stopSequence: true, suppress: "hard_bounce", needsthe owner: false, autoSendAllowed: false, note: "Address does not exist. Suppressed, sequence stopped, mailbox health takes the hit." },
-    soft_bounce: { stopSequence: false, needsthe owner: false, autoSendAllowed: false, note: "Temporary failure. Retry with backoff; suppress only after 3 in 30 days." },
-    out_of_office: { stopSequence: false, needsthe owner: false, autoSendAllowed: false, note: "Pause until their return date + 2 days (default +7 days), then carry on. Not a reply." },
-    auto_reply: { stopSequence: false, needsthe owner: false, autoSendAllowed: false, note: "A robot answered, not a person. Ignore it and keep the sequence running." },
-    unsubscribe: { stopSequence: true, suppress: "unsubscribe", needsthe owner: false, autoSendAllowed: false, note: "Suppressed forever, every sequence stopped. No 'sorry to see you go' email." },
-    complaint: { stopSequence: true, suppress: "complaint", createTask: "Complaint — read it now, check the list source and copy", needsthe owner: true, autoSendAllowed: false, note: "Suppress email and domain, pause the campaign if this is the second in 7 days, danger alert. the owner always handles complaints." },
-    interested: { stopSequence: true, createTask: "Answer positive reply", needsthe owner: !auto, autoSendAllowed: false, note: auto ? "Positive. Draft with findings + booking link for one-tap approval; night template only at confidence ≥ 0.85." : "Positive reply — the owner approves the answer himself (demo/assisted/manual never auto-sends)." },
-    meeting_ready: { stopSequence: true, createTask: "Send booking link — they asked for a call", needsthe owner: !auto, autoSendAllowed: auto, note: auto ? "They asked for a call: approved booking-link template may go out at confidence ≥ 0.85, through the same final gate." : "They asked for a call — the owner sends the booking link himself in demo/assisted/manual." },
-    asks_for_findings: { stopSequence: true, createTask: "Send findings page + booking link", needsthe owner: !auto, autoSendAllowed: auto, note: auto ? "Create the audit page, approved template after an 8–25 minute delay at confidence ≥ 0.85." : "Create the audit page and let the owner approve the reply." },
-    objection: { stopSequence: true, createTask: "Handle objection / price question", needsthe owner: true, autoSendAllowed: false, note: "Price, proposal and objection replies are always the owner's. Draft only, never auto-send." },
-    not_now: { stopSequence: true, createTask: "Nurture — follow up at the date they mentioned (default +90 days)", needsthe owner: false, autoSendAllowed: false, note: "Timing, not rejection. Stop now, come back when they said." },
-    wrong_person: { stopSequence: true, createTask: "Check referral — create the right contact, do not auto-enrol them", needsthe owner: true, autoSendAllowed: false, note: "If they named someone, that person is a new lead from a referral, never auto-enrolled." },
-    other: { stopSequence: true, createTask: "Read this reply — the classifier was not sure", needsthe owner: true, autoSendAllowed: false, note: "Uncertain means a human reads it. Sequence stopped so we never talk over a person." },
+    hard_bounce: { stopSequence: true, suppress: "hard_bounce", needsOwner: false, autoSendAllowed: false, note: "Address does not exist. Suppressed, sequence stopped, mailbox health takes the hit." },
+    soft_bounce: { stopSequence: false, needsOwner: false, autoSendAllowed: false, note: "Temporary failure. Retry with backoff; suppress only after 3 in 30 days." },
+    out_of_office: { stopSequence: false, needsOwner: false, autoSendAllowed: false, note: "Pause until their return date + 2 days (default +7 days), then carry on. Not a reply." },
+    auto_reply: { stopSequence: false, needsOwner: false, autoSendAllowed: false, note: "A robot answered, not a person. Ignore it and keep the sequence running." },
+    unsubscribe: { stopSequence: true, suppress: "unsubscribe", needsOwner: false, autoSendAllowed: false, note: "Suppressed forever, every sequence stopped. No 'sorry to see you go' email." },
+    complaint: { stopSequence: true, suppress: "complaint", createTask: "Complaint — read it now, check the list source and copy", needsOwner: true, autoSendAllowed: false, note: "Suppress email and domain, pause the campaign if this is the second in 7 days, danger alert. the owner always handles complaints." },
+    interested: { stopSequence: true, createTask: "Answer positive reply", needsOwner: !auto, autoSendAllowed: false, note: auto ? "Positive. Draft with findings + booking link for one-tap approval; night template only at confidence ≥ 0.85." : "Positive reply — the owner approves the answer himself (demo/assisted/manual never auto-sends)." },
+    meeting_ready: { stopSequence: true, createTask: "Send booking link — they asked for a call", needsOwner: !auto, autoSendAllowed: auto, note: auto ? "They asked for a call: approved booking-link template may go out at confidence ≥ 0.85, through the same final gate." : "They asked for a call — the owner sends the booking link himself in demo/assisted/manual." },
+    asks_for_findings: { stopSequence: true, createTask: "Send findings page + booking link", needsOwner: !auto, autoSendAllowed: auto, note: auto ? "Create the audit page, approved template after an 8–25 minute delay at confidence ≥ 0.85." : "Create the audit page and let the owner approve the reply." },
+    objection: { stopSequence: true, createTask: "Handle objection / price question", needsOwner: true, autoSendAllowed: false, note: "Price, proposal and objection replies are always the owner's. Draft only, never auto-send." },
+    not_now: { stopSequence: true, createTask: "Nurture — follow up at the date they mentioned (default +90 days)", needsOwner: false, autoSendAllowed: false, note: "Timing, not rejection. Stop now, come back when they said." },
+    wrong_person: { stopSequence: true, createTask: "Check referral — create the right contact, do not auto-enrol them", needsOwner: true, autoSendAllowed: false, note: "If they named someone, that person is a new lead from a referral, never auto-enrolled." },
+    other: { stopSequence: true, createTask: "Read this reply — the classifier was not sure", needsOwner: true, autoSendAllowed: false, note: "Uncertain means a human reads it. Sequence stopped so we never talk over a person." },
   };
   return table[category];
 }
