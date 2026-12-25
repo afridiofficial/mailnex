@@ -1,0 +1,47 @@
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege: CI only reads the repo. It never writes, releases,
+# or touches secrets — the suite runs on fictional/demo data only.
+permissions:
+  contents: read
+
+# A newer push to the same branch/PR supersedes the run still in flight.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck-and-test:
+    name: Typecheck and test (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22 (npm cache keyed on the lockfile)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install exact locked dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # No Redis/MySQL service containers on purpose: the one Redis-backed
+      # test skips itself cleanly when Redis is absent, and the rest of the
+      # suite is pure/fictional. Demo defaults keep sending off.
+      - name: Test
+        run: npm test
+        env:
+          SENDING_MODE: demo
+          EXTERNAL_SENDING_ENABLED: "false"
