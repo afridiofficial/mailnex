@@ -1,50 +1,67 @@
-# MailNex
+<div align="center">
 
-**A self-hosted, single-operator cold outreach system — prospects, store audits,
-AI-assisted drafts you approve, guarded sending, replies, and built-in booking,
-in one dashboard you run on your own machine.**
+<img src="docs/brand/mailnex/mailnex-logo-primary.png" alt="MailNex" width="360" />
 
-![MailNex](docs/brand/mailnex/mailnex-logo-primary.png)
+### Self-hosted cold outreach you actually own.
 
-MailNex is not SaaS. There are no tenants, workspaces, billing, roles, or public
-signup: one owner, your lists, your mailboxes, your booking page, your data.
-It starts in **demo mode** — external sending is off by default and demo mail
-lands in a local Mailpit inbox — so you can explore the full pipeline safely
-before connecting anything real.
+Prospects, store audits, AI-assisted drafts you approve, guarded sending,
+replies, and built-in booking — in one dashboard, on your own machine.
 
-> **Status: 0.9.3 (MySQL/aaPanel build).** Feature-complete in demo according to
-> the bundled changelog and test suites. Live mailbox, AI-provider, and
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Version](https://img.shields.io/badge/version-0.9.3-informational.svg)](CHANGELOG.md)
+[![Node](https://img.shields.io/badge/Node-22%2B-339933.svg?logo=node.js&logoColor=white)](docs/installation.md)
+[![Docker](https://img.shields.io/badge/Docker-ready-2496ED.svg?logo=docker&logoColor=white)](docs/installation.md)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
+[Quick Start](#-quick-start) ·
+[Features](#-features) ·
+[How It Works](#-how-it-works) ·
+[Safety](#-safety-model) ·
+[Documentation](#-documentation) ·
+[Contributing](#-contributing)
+
+</div>
+
+---
+
+MailNex is **not SaaS**. There are no tenants, workspaces, billing, roles, or
+public signup: one owner, your lists, your mailboxes, your booking page, your
+data. It starts in **demo mode** — external sending is off by default and demo
+mail lands in a local [Mailpit](https://mailpit.axllent.org/) inbox — so you
+can explore the full pipeline safely before connecting anything real.
+
+> [!IMPORTANT]
+> **Status: 0.9.3 (MySQL / aaPanel build).** Feature-complete in demo according
+> to the bundled changelog and test suites. Live mailbox, AI-provider, and
 > real-world sending paths still need proof on your own accounts — treat this
 > as a serious self-hosted project to evaluate, not a hosted product.
 
-## Why MailNex?
+## ✨ Features
 
-Most outreach tools rent you a dashboard and keep your data. MailNex is the
-opposite trade: you host it, you own the database, and the safety gates are in
-code you can read.
+| | |
+|---|---|
+| 🛡️ **Demo-safe by default** | `SENDING_MODE=demo`, external sending disabled, non-local recipients refused until you deliberately enable pilot/live mode. |
+| 🚫 **Suppression is the last gate** | Do-not-contact checks run immediately before every send, with an idempotency key per message. |
+| ✅ **Human approval where it matters** | AI drafts, quality gates, a review queue for low-confidence work, and a dashboard kill switch that blocks all sending immediately. |
+| 🔍 **Audit-led outreach** | Import prospects (CSV/XLSX), run store audits, and personalize from observed findings instead of invented claims. |
+| 📥 **Replies to revenue** | Inbox/reply handling, pipeline stages, proposals, and a built-in booking page (`/book`) with availability, slots, `.ics` invites, and manage/cancel tokens. |
+| 🤖 **Operator agent with guardrails** | Read / write-safe / confirm-first tools, approval cards for dangerous actions, and a never-list: no bypassing gates, revealing secrets, or enabling external sending. |
+| 📊 **Deliverability honesty** | Open/click tracking is off by default; events are classified (human-likely vs. Apple MPP, Gmail proxy, security scanners), and unmeasured is reported as unmeasured — never a fake 0%. |
+| ⚙️ **Ops built in** | Health checks, alerts with runbooks, backups, redacted logs, security posture, and deployment guides for Docker, a VPS, and aaPanel. |
 
-- **Demo-safe by default** — `SENDING_MODE=demo`, external sending disabled,
-  non-local recipients refused until you deliberately enable pilot/live mode.
-- **Suppression is the last gate** — do-not-contact checks run immediately
-  before every send, with an idempotency key per message.
-- **Human approval where it matters** — AI drafts, quality gates, a review
-  queue for low-confidence work, and a dashboard kill switch that blocks all
-  sending immediately.
-- **Audit-led outreach** — import prospects (CSV/XLSX), run store audits, and
-  personalize from observed findings instead of invented claims.
-- **Replies to revenue** — inbox/reply handling, pipeline stages, proposals,
-  and a built-in booking page (`/book`) with availability, slots, `.ics`
-  invites, and manage/cancel tokens.
-- **An operator agent with guardrails** — read/write-safe/confirm-first tools,
-  approval cards for dangerous actions, and a never-list (no bypassing gates,
-  revealing secrets, or enabling external sending).
-- **Deliverability honesty** — open/click tracking is off by default, events
-  are classified (human-likely vs. Apple MPP, Gmail proxy, security scanners),
-  and unmeasured is reported as unmeasured — never a fake 0%.
-- **Ops built in** — health checks, alerts with runbooks, backups, redacted
-  logs, security posture, and deployment guides for Docker, a VPS, and aaPanel.
+## 🆚 Why not a SaaS outreach tool?
 
-## Quick start (Docker)
+| | SaaS outreach tools | **MailNex** |
+|---|---|---|
+| Your prospect data | On their servers | **In your database** |
+| Sending infrastructure | Shared pools, their rules | **Your mailboxes, your limits** |
+| Safety gates | A settings page | **Code you can read and audit** |
+| Monthly cost | Per-seat subscription | **Your server only** |
+| If the vendor shuts down | Export and pray | **Nothing changes** |
+
+## 🚀 Quick Start
+
+### Option 1 — Docker (recommended)
 
 Requirements: Docker with the compose plugin, about 4 GB RAM free.
 
@@ -63,24 +80,47 @@ Then open:
 
 | Service | URL |
 |---|---|
-| Dashboard | http://127.0.0.1:53000 |
-| API health | http://127.0.0.1:54000/health |
-| Mailpit (demo inbox) | http://127.0.0.1:58025 |
+| 🖥️ Dashboard | http://127.0.0.1:53000 |
+| ❤️ API health | http://127.0.0.1:54000/health |
+| 📬 Mailpit (demo inbox) | http://127.0.0.1:58025 |
 
 All ports bind to `127.0.0.1` — nothing is exposed to your network or the
 internet by default. Migrations run when the API container starts, and data
 survives `docker compose down` (not `down -v`).
 
-## Quick start (manual / aaPanel)
+### Option 2 — Manual
 
-- **Manual:** Node 22+, MySQL (or the bundled SQL schema), Redis, and Mailpit,
-  then `npm install`, configure `.env`, `npm run db:migrate`,
-  `npm run db:seed`, and `npm run dev`. See [Installation](docs/installation.md).
-- **aaPanel VPS:** create one MySQL database, then
-  `bash scripts/install-aapanel.sh --dry-run` followed by the same command
-  without `--dry-run`. See [Deployment](docs/deployment.md).
+Node 22+, MySQL (or the bundled SQL schema), Redis, and Mailpit, then
+`npm install`, configure `.env`, `npm run db:migrate`, `npm run db:seed`, and
+`npm run dev`. Full walkthrough: [Installation](docs/installation.md).
 
-## How it works
+### Option 3 — aaPanel VPS
+
+Create one MySQL database, then:
+
+```bash
+bash scripts/install-aapanel.sh --dry-run   # preview first
+bash scripts/install-aapanel.sh             # then for real
+```
+
+Details: [Deployment](docs/deployment.md).
+
+## 🔄 How It Works
+
+```mermaid
+flowchart LR
+    A[📥 Import prospects<br/>CSV / XLSX] --> B[🔍 Store audit<br/>observed findings]
+    B --> C[✍️ AI draft<br/>grounded in audit]
+    C --> D{✅ Human<br/>approval}
+    D -->|approved| E[🚫 Suppression<br/>last gate]
+    D -->|rejected| C
+    E --> F[📤 Guarded sending<br/>your mailboxes]
+    F --> G[💬 Replies<br/>classified]
+    G --> H[📅 Booking page<br/>pipeline & proposals]
+```
+
+<details>
+<summary><b>Repository layout</b></summary>
 
 ```text
 apps/web      Next.js dashboard (Today, Prospects, Drafts, Campaigns,
@@ -98,50 +138,68 @@ database/     MySQL schema SQL for aaPanel/phpMyAdmin import
 docs/         Installation, configuration, usage, architecture, deployment
 ```
 
-Stack: TypeScript, Next.js, React, Fastify, BullMQ, Redis, Drizzle ORM,
-MySQL (0.9.3 build; PostgreSQL migrations from earlier builds are retained),
-Nodemailer/IMAPFlow, Zod.
+</details>
 
-## Safety model
+**Stack:** TypeScript · Next.js · React · Fastify · BullMQ · Redis ·
+Drizzle ORM · MySQL (0.9.3 build; PostgreSQL migrations from earlier builds
+are retained) · Nodemailer/IMAPFlow · Zod
 
-- Demo mode first: external sending requires pilot/live mode **and**
+## 🛡️ Safety Model
+
+- **Demo first.** External sending requires pilot/live mode **and**
   `EXTERNAL_SENDING_ENABLED=true` **and** green SPF/DKIM/DMARC/MX checks.
-- Pilot/live cold mail is blocked without a reachable public HTTPS
-  unsubscribe URL.
-- Mailbox credentials are encrypted; API keys are write-only in settings.
-- Auth with optional TOTP two-factor; public surface is limited to booking,
-  proposal/unsubscribe token pages, login, and health.
-- SSRF-pinned fetching for audits/webhooks, zip-bomb caps on imports, and
-  redacted logs/support bundles.
+- **Unsubscribe required.** Pilot/live cold mail is blocked without a reachable
+  public HTTPS unsubscribe URL.
+- **Secrets stay secret.** Mailbox credentials are encrypted; API keys are
+  write-only in settings.
+- **Small public surface.** Auth with optional TOTP two-factor; public routes
+  are limited to booking, proposal/unsubscribe token pages, login, and health.
+- **Hardened fetching.** SSRF-pinned fetching for audits/webhooks, zip-bomb
+  caps on imports, and redacted logs/support bundles.
 
-Read [SECURITY.md](SECURITY.md) before exposing any install beyond localhost,
-and follow the email laws that apply to you and your recipients (consent,
-identification, unsubscribe, and suppression are your responsibility).
+> [!WARNING]
+> Read [SECURITY.md](SECURITY.md) before exposing any install beyond
+> localhost, and follow the email laws that apply to you and your recipients.
+> Consent, identification, unsubscribe, and suppression are your
+> responsibility.
 
-## Documentation
+## 📚 Documentation
 
-- [Installation](docs/installation.md)
-- [Configuration](docs/configuration.md)
-- [Usage](docs/usage.md)
-- [Architecture](docs/architecture.md)
-- [Deployment](docs/deployment.md)
-- [FAQ & troubleshooting](docs/faq.md)
-- [Changelog](CHANGELOG.md)
-- [Third-party notices](THIRD-PARTY-NOTICES.md)
+| Guide | What it covers |
+|---|---|
+| [Installation](docs/installation.md) | Docker, manual, and first-login setup |
+| [Configuration](docs/configuration.md) | Every `.env` variable, explained |
+| [Usage](docs/usage.md) | Daily workflow: import → audit → draft → send → reply |
+| [Architecture](docs/architecture.md) | Apps, packages, queues, and data flow |
+| [Deployment](docs/deployment.md) | VPS and aaPanel production setup |
+| [FAQ & Troubleshooting](docs/faq.md) | Common problems and fixes |
+| [Changelog](CHANGELOG.md) | Release history |
+| [Third-Party Notices](THIRD-PARTY-NOTICES.md) | Bundled component licenses |
 
-## Contributing
+## 🤝 Contributing
 
-Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
-Please never include real prospect data, mailbox credentials, or API keys in
-issues, screenshots, or test fixtures. Use fictional `.test` data.
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md)
+and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
-## License
+> [!CAUTION]
+> Never include real prospect data, mailbox credentials, or API keys in
+> issues, screenshots, or test fixtures. Use fictional `.test` data.
 
-MIT © Afridi Hassan. See [LICENSE](LICENSE). Bundled third-party components
-remain under their own licenses — see
-[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+## 📄 License
+
+MIT © [Afridi Hassan](https://github.com/afridiofficial). See
+[LICENSE](LICENSE). Bundled third-party components remain under their own
+licenses — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
 ---
 
+<div align="center">
+
 If MailNex saves you a SaaS subscription or gives you a safer way to run
 outreach, a ⭐ helps other self-hosters find it.
+
+**[⭐ Star MailNex](https://github.com/afridiofficial/mailnex)** ·
+[🐛 Report a bug](https://github.com/afridiofficial/mailnex/issues/new?template=bug_report.md) ·
+[💡 Request a feature](https://github.com/afridiofficial/mailnex/issues/new?template=feature_request.md)
+
+</div>
