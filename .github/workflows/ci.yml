@@ -45,3 +45,34 @@ jobs:
         env:
           SENDING_MODE: demo
           EXTERNAL_SENDING_ENABLED: "false"
+
+  compose-config:
+    name: Validate compose stacks (demo + prod)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      # Dummy values only: `config` interpolates and validates the files,
+      # it starts nothing. Prod uses :? interpolation, so every required
+      # secret must be present here or validation fails closed — by design.
+      - name: Validate demo compose
+        run: docker compose -f docker-compose.yml config --quiet
+        env:
+          MYSQL_PASSWORD: ci-dummy
+          MYSQL_ROOT_PASSWORD: ci-dummy-root
+          APP_SECRET: ci-dummy-app-secret
+
+      - name: Validate prod compose (https + demo profiles)
+        run: >-
+          docker compose -f docker-compose.prod.yml
+          --profile https --profile demo --profile backup
+          config --quiet
+        env:
+          MYSQL_PASSWORD: ci-dummy
+          MYSQL_ROOT_PASSWORD: ci-dummy-root
+          REDIS_PASSWORD: ci-dummy-redis
+          APP_SECRET: ci-dummy-app-secret
+          MAILBOX_ENCRYPTION_KEY: ci-dummy-encryption-key
+          APP_DOMAIN: app.example.com
