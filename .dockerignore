@@ -1,0 +1,27 @@
+node_modules
+**/node_modules
+.local
+.git
+apps/web/.next
+docs/screenshots
+dist
+*.log
+*.tsbuildinfo
+# Secrets must never enter an image layer: layers are forever, and an image
+# you push or share carries them even if a later layer deletes the file.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ed25519*
+*credentials*.json
+demo-password.txt
+age-key*.txt
+*.dump
+*.age
+*.gpg
+*.zip
+*.tar.gz
