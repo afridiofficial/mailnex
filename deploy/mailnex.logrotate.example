@@ -1,0 +1,13 @@
+# MailNex PM2 logs — copy to /etc/logrotate.d/mailnex and fix the path.
+#   sudo cp deploy/mailnex.logrotate.example /etc/logrotate.d/mailnex
+#   sudo nano /etc/logrotate.d/mailnex   (change /opt/mailnex to your folder)
+# PM2 also has pm2-logrotate; use ONE of them, not both.
+/opt/mailnex/logs/*.log {
+    daily
+    rotate 14
+    compress
+    missingok
+    notifempty
+    copytruncate
+    su root root
+}

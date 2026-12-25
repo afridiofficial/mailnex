@@ -1,0 +1,106 @@
+# MailNex — nginx alternative to deploy/Caddyfile.
+#
+# Use Caddy unless you already run nginx and like it. Caddy gets and renews
+# certificates by itself; here you own certbot, its cron, and the 3am expiry.
+# This file exists so nobody has to reverse-engineer the routing, which is
+# the part that bites: /t/* belongs to the API (54000), everything else to
+# Next (53000), which proxies /api/* itself.
+#
+# Assumes nginx on the HOST (not in compose), so it talks to the loopback
+# ports docker-compose.prod.yml publishes. Replace the two hostnames.
+#   sudo apt install nginx certbot python3-certbot-nginx
+#   sudo cp deploy/nginx.conf.example /etc/nginx/sites-available/mailnex
+#   sudo ln -s /etc/nginx/sites-available/mailnex /etc/nginx/sites-enabled/
+#   sudo nginx -t && sudo systemctl reload nginx
+#   sudo certbot --nginx -d app.your-domain.com -d t.your-outreach.com
+# Certbot rewrites this file to add the 443 servers and the redirect.
+
+# Token URLs are credentials — never write them to an access log in full.
+map $request_uri $mailnex_safe_uri {
+    ~^/(a|u|p|i|t)/[^/?]+.*$              /$1/[token];
+    ~^/api/public/([^/?]+)/[^/?]+.*$      /api/public/$1/[token];
+    default                               $request_uri;
+}
+log_format mailnex '$remote_addr - $time_iso8601 "$request_method '
+                   '$mailnex_safe_uri $server_protocol" $status '
+                   '$body_bytes_sent $request_time "$http_user_agent"';
+
+upstream mailnex_web { server 127.0.0.1:53000; keepalive 16; }
+upstream mailnex_api { server 127.0.0.1:54000; keepalive 16; }
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name app.your-domain.com;
+    access_log /var/log/nginx/mailnex.access.log mailnex;
+    client_max_body_size 12m;          # API itself caps at 5 MB, in English
+    server_tokens off;
+
+    # The app sends CSP/nosniff/frame rules per route. Add only HSTS, and
+    # only once certbot has given you a working 443 server — HSTS over plain
+    # HTTP is ignored, but leaving it here documents the intent.
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+
+    location /t/ {                     # pixel + click -> API, never cached
+        add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
+        proxy_pass http://mailnex_api;
+        include /etc/nginx/snippets/mailnex-proxy.conf;
+    }
+    location = /health {
+        proxy_pass http://mailnex_api;
+        include /etc/nginx/snippets/mailnex-proxy.conf;
+    }
+    location / {
+        proxy_pass http://mailnex_web;
+        include /etc/nginx/snippets/mailnex-proxy.conf;
+        # Agent chat streams (SSE). Without these, nginx buffers the whole
+        # answer and the chat looks frozen, then dumps it at once.
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 300s;
+    }
+}
+
+# Tracking host: mail endpoints only, no login page to discover.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name t.your-outreach.com;
+    access_log /var/log/nginx/mailnex-tracking.access.log mailnex;
+    server_tokens off;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
+
+    location /t/ {
+        proxy_pass http://mailnex_api;
+        include /etc/nginx/snippets/mailnex-proxy.conf;
+    }
+    location /api/public/unsubscribe/ {
+        proxy_pass http://mailnex_api;
+        include /etc/nginx/snippets/mailnex-proxy.conf;
+    }
+    location / { return 404; }
+}
+
+# --- /etc/nginx/snippets/mailnex-proxy.conf --------------------------------
+# proxy_http_version 1.1;
+# proxy_set_header Host              $host;
+# proxy_set_header X-Real-IP         $remote_addr;
+# proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+# proxy_set_header X-Forwarded-Proto $scheme;   # <- the API adds `Secure`
+#                                                #    to the session cookie
+#                                                #    only when this is https
+# proxy_set_header Upgrade           $http_upgrade;
+# proxy_set_header Connection        "upgrade";
+# proxy_connect_timeout 5s;
+# proxy_send_timeout    60s;
+#
+# Behind Cloudflare, $remote_addr is Cloudflare, not the visitor, and
+# MailNex's rate limits and open-classification will all see one IP. Fix it
+# with the realip module and Cloudflare's published ranges (refresh them,
+# they change), or skip Cloudflare in front of the tracking host entirely —
+# see docs/DEPLOYMENT.md §5. Do NOT simply trust X-Forwarded-For from
+# everyone: then any scanner can forge its IP and your lockout is theatre.

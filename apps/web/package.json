@@ -1,0 +1,21 @@
+{
+  "name": "@ces/web",
+  "version": "0.9.3",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -H 127.0.0.1 -p 53000",
+    "build": "next build",
+    "start": "next start -H 127.0.0.1 -p 53000"
+  },
+  "dependencies": {
+    "next": "^15.1.0",
+    "qrcode-generator": "^1.4.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
+  },
+  "license": "MIT"
+}

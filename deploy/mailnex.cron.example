@@ -1,0 +1,5 @@
+# MailNex daily backup — aaPanel: Cron -> Add task -> Shell script,
+# or: crontab -e  and paste the line below (fix the folder path).
+# Runs 03:30 Dhaka time if the server clock is Asia/Dhaka; check with `date`.
+# Backup files go to .local/backups. Copy them off the VPS too.
+30 3 * * * cd /opt/mailnex && bash scripts/backup.sh daily >> logs/backup-cron.log 2>&1

@@ -1,0 +1,278 @@
+# MailNex PRODUCTION stack — a VPS with a real domain. the owner's
+# private system, one owner, not SaaS.
+#
+#   bash scripts/install-vps.sh --dry-run          # see exactly what it does
+#   bash scripts/install-vps.sh --domain app.example.com \
+#        --tracking-domain t.example.com --email you@example.com
+#   docker compose -f docker-compose.prod.yml --profile https up -d
+#
+# How this differs from the demo file, and why each line exists:
+#  - Postgres and Redis have NO host ports. Not loopback, not "just for
+#    debugging" — none. They are reachable only from the compose network.
+#    Debugging: `docker compose -f docker-compose.prod.yml exec postgres psql -U mailnex`
+#  - Redis requires a password, Postgres/APP_SECRET/encryption key are
+#    `${VAR:?...}` — compose refuses to start rather than invent a default.
+#  - No Mailpit by default. It exists under `--profile demo` for the period
+#    when the VPS is up but still in demo mode, internal-only, no host port.
+#    READ THIS: demo-on-a-VPS WITHOUT --profile demo fails with a named
+#    Mailpit-unreachable error (fail-closed, not a working demo - use the
+#    profile while demo). Pilot/live are different: transactional mail
+#    defaults to none and Mailpit is refused there, so booking
+#    confirmations wait, by name, until TRANSACTIONAL_* SMTP is set.
+#  - Web/API bind loopback on the host; Caddy (profile https) is the only
+#    thing on 80/443. The API is never published directly; forwarded
+#    headers are trusted only from loopback+private network (TRUST_PROXY).
+#  - Read-only rootfs, all capabilities dropped, no-new-privileges,
+#    non-root user, capped logs, memory ceilings, real healthchecks.
+#
+# Still demo by default. This file does NOT enable sending. SENDING_MODE and
+# EXTERNAL_SENDING_ENABLED come from your private .env and only you change
+# them, after the pilot checklist, 2FA, green DNS and a tested backup.
+name: mailnex
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://mailnex:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in production - run scripts/install-vps.sh}@postgres:5432/mailnex
+  REDIS_URL: redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required in production}@redis:6379
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: "${SMTP_PORT:-1025}"
+  MAILPIT_HTTP: http://mailpit:8025
+  API_PORT: "54000"
+  API_HOST: 0.0.0.0
+  API_URL: http://api:54000
+  WEB_PORT: "53000"
+  TZ: ${TZ:-Asia/Dhaka}
+  NODE_ENV: production
+  SENDING_MODE: ${SENDING_MODE:-demo}
+  EXTERNAL_SENDING_ENABLED: ${EXTERNAL_SENDING_ENABLED:-false}
+  AUTH_REQUIRED: "true"
+  KILL_SWITCH: ${KILL_SWITCH:-}
+  APP_SECRET: ${APP_SECRET:?APP_SECRET is required - it signs tracking tokens and encrypts saved keys}
+  MAILBOX_ENCRYPTION_KEY: ${MAILBOX_ENCRYPTION_KEY:?MAILBOX_ENCRYPTION_KEY is required in production}
+  AI_PROVIDER: ${AI_PROVIDER:-mock}
+  AI_API_KEY: ${AI_API_KEY:-}
+  AI_BASE_URL: ${AI_BASE_URL:-}
+  AI_MODEL: ${AI_MODEL:-}
+  AI_MODEL_BEST: ${AI_MODEL_BEST:-}
+  AI_MODEL_CHEAP: ${AI_MODEL_CHEAP:-}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  VERIFICATION_PROVIDER: ${VERIFICATION_PROVIDER:-mock}
+  VERIFICATION_API_KEY: ${VERIFICATION_API_KEY:-}
+  DEMO_WINDOW_OVERRIDE: "false"     # never on a public host, demo or not
+  SCHEDULER_TICK: ${SCHEDULER_TICK:-on}
+  # REQUIRED once a domain exists, or CORS/CSRF will refuse your own
+  # dashboard mutations: WEB_ORIGIN=https://app.your-domain.com
+  WEB_ORIGIN: ${WEB_ORIGIN:-}
+  # Public, mail-client-reachable URLs. Loopback here means every tracking
+  # pixel, audit link and booking link in a real inbox is dead.
+  TRACKING_BASE_URL: ${TRACKING_BASE_URL:-}
+  WEB_BASE_URL: ${WEB_BASE_URL:-}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+  GOOGLE_CALENDAR_ID: ${GOOGLE_CALENDAR_ID:-primary}
+  PAGESPEED_API_KEY: ${PAGESPEED_API_KEY:-}
+  # Wave 8 ops contract (backend reads these; see docs/DEPLOYMENT.md §8)
+  BACKUP_DIR: /app/.local/backups
+  WORKER_SUPERVISED: "true"      # restart: unless-stopped really does supervise it
+  TLS_CHECK_HOST: ${TLS_CHECK_HOST:-${APP_DOMAIN:-}}
+  PUBLIC_URL: ${WEB_BASE_URL:-}
+  OPS_DISK_PATH: /app/.local/backups
+  # Transactional (booking only, never cold): pilot/live default none =
+  # fails closed by name; smtp needs the owner's own account. See .env.example
+  TRANSACTIONAL_PROVIDER: ${TRANSACTIONAL_PROVIDER:-}
+  TRANSACTIONAL_FROM: ${TRANSACTIONAL_FROM:-}
+  TRANSACTIONAL_REPLY_TO: ${TRANSACTIONAL_REPLY_TO:-}
+  TRANSACTIONAL_SMTP_HOST: ${TRANSACTIONAL_SMTP_HOST:-}
+  TRANSACTIONAL_SMTP_PORT: "${TRANSACTIONAL_SMTP_PORT:-587}"
+  TRANSACTIONAL_SMTP_USER: ${TRANSACTIONAL_SMTP_USER:-}
+  TRANSACTIONAL_SMTP_PASSWORD: ${TRANSACTIONAL_SMTP_PASSWORD:-}
+  TRANSACTIONAL_SMTP_SECURE: ${TRANSACTIONAL_SMTP_SECURE:-}
+  # Empty = trust loopback+private only (Caddy/web/compose). See .env.example
+  TRUST_PROXY: ${TRUST_PROXY:-}
+  TRUST_CF_CONNECTING_IP: ${TRUST_CF_CONNECTING_IP:-}
+  COOKIE_SECURE: ${COOKIE_SECURE:-}
+
+x-app-service: &app-service
+  build: .
+  image: mailnex:${MAILNEX_IMAGE_TAG:-local}
+  restart: unless-stopped
+  logging: *logging
+  read_only: true
+  tmpfs: ["/tmp:size=128m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  networks: [mailnex]
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: mailnex
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
+      POSTGRES_DB: mailnex
+      TZ: ${TZ:-Asia/Dhaka}
+    command: >
+      postgres -c shared_buffers=${PG_SHARED_BUFFERS:-128MB}
+      -c max_connections=30 -c work_mem=8MB
+      -c maintenance_work_mem=64MB -c effective_cache_size=512MB
+      -c log_min_duration_statement=1000
+    # NO ports:. Deliberate. See the header.
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mailnex -d mailnex"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    mem_limit: ${POSTGRES_MEM:-512m}
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+    networks: [mailnex]
+
+  redis:
+    image: redis:7.4-alpine
+    # Password via environment, expanded inside the container, so it never
+    # appears in `docker compose config` output you might paste somewhere.
+    # (It is still in the container's process list — one more reason this
+    # box runs MailNex and nothing else.)
+    environment: { REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD is required}" }
+    command: >
+      sh -c 'exec redis-server --appendonly yes --maxmemory 128mb
+      --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"
+      --protected-mode yes'
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    mem_limit: ${REDIS_MEM:-192m}
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+    networks: [mailnex]
+
+  mailpit:
+    # Demo-on-a-VPS only:  --profile demo . No host port, ever: Mailpit has
+    # no login and displays every email body. To look at it, tunnel over SSH:
+    #   ssh -L 58025:127.0.0.1:58025 ...   (needs a loopback publish you add
+    #   temporarily yourself) — or just read the messages inside MailNex.
+    profiles: [demo]
+    image: axllent/mailpit:latest
+    volumes: [mailpitdata:/data]
+    environment: { MP_DATABASE: /data/mailpit.db, MP_DISABLE_VERSION_CHECK: "1" }
+    mem_limit: ${MAILPIT_MEM:-128m}
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+    networks: [mailnex]
+
+  api:
+    <<: *app-service
+    command: sh -c "node --import tsx packages/db/src/migrate.ts && exec node --import tsx apps/api/src/index.ts"
+    environment:
+      <<: *app-env
+      NODE_OPTIONS: --max-old-space-size=${API_HEAP_MB:-448}
+    # Loopback only, for curl/health from the box itself. Caddy reaches it
+    # over the compose network. Never 0.0.0.0 here: trustProxy is on.
+    ports: ["127.0.0.1:54000:54000"]
+    volumes: [backups:/app/.local/backups]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:54000/health').then(r=>r.json()).then(j=>process.exit(j.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 40s
+    mem_limit: ${API_MEM:-640m}
+
+  worker:
+    <<: *app-service
+    command: ["node", "--import", "tsx", "apps/worker/src/index.ts"]
+    environment:
+      <<: *app-env
+      NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-448}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      api: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "node", "scripts/health-worker.mjs"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
+    mem_limit: ${WORKER_MEM:-640m}
+    stop_grace_period: 30s
+
+  web:
+    <<: *app-service
+    command: sh -c "cd apps/web && exec node ../../node_modules/next/dist/bin/next start -H 0.0.0.0 -p 53000"
+    environment:
+      <<: *app-env
+      NODE_OPTIONS: --max-old-space-size=${WEB_HEAP_MB:-384}
+    ports: ["127.0.0.1:53000:53000"]
+    tmpfs: ["/tmp:size=128m", "/app/apps/web/.next/cache:size=128m"]
+    depends_on:
+      api: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:53000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    mem_limit: ${WEB_MEM:-512m}
+
+  caddy:
+    # The only public listener. Automatic HTTPS (Let's Encrypt) once DNS
+    # points here and 80/443 are open. Config: deploy/Caddyfile.
+    profiles: [https]
+    image: caddy:2-alpine
+    ports: ["80:80", "443:443", "443:443/udp"]   # udp = HTTP/3, optional
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?APP_DOMAIN is required for the https profile}
+      TRACKING_DOMAIN: ${TRACKING_DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [web, api]
+    mem_limit: ${CADDY_MEM:-128m}
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    networks: [mailnex]
+
+  # Backup timer (Stage 3): opt-in profile so a plain `up` stays lean.
+  #   docker compose --profile backup up -d backup
+  # Runs the in-app backup consumer every 5 minutes and the scheduled
+  # backup daily at BACKUP_HOUR_DHAKA (default 05:00 Dhaka). Inside the
+  # container there is no Docker, so dumps use the logical JSON backup;
+  # host cron (scripts/backup-scheduled.sh) still gets pg_dump. Pick one.
+  backup:
+    <<: *app-service
+    profiles: [backup]
+    command: ["bash", "scripts/backup-timer.sh"]
+    environment:
+      <<: *app-env
+      BACKUP_HOUR_DHAKA: "${BACKUP_HOUR_DHAKA:-5}"
+    volumes: [backups:/app/.local/backups]
+    depends_on:
+      postgres: { condition: service_healthy }
+      api: { condition: service_started }
+    mem_limit: ${BACKUP_MEM:-256m}
+
+volumes: { pgdata: {}, redisdata: {}, mailpitdata: {}, backups: {}, caddydata: {}, caddyconfig: {} }
+networks:
+  mailnex:
+    driver: bridge

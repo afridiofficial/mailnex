@@ -1,0 +1,20 @@
+{
+  "name": "MailNex — the owner's outreach system",
+  "short_name": "MailNex",
+  "description": "Automated outreach. Meaningful connections. Private, single-user — installs to your home screen, still talks only to your own MailNex.",
+  "start_url": "/today",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F8FAFC",
+  "theme_color": "#7257F5",
+  "icons": [
+    { "src": "/brand/mailnex-app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/brand/mailnex-app-icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/brand/favicon-48.png", "sizes": "48x48", "type": "image/png" }
+  ],
+  "shortcuts": [
+    { "name": "Today", "url": "/today" },
+    { "name": "Ask the agent", "url": "/agent" },
+    { "name": "Inbox", "url": "/inbox" }
+  ]
+}

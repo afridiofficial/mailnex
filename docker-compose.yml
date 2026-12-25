@@ -1,0 +1,245 @@
+# MailNex DEMO / PC stack — the owner's private system (not SaaS).
+#
+#   Windows:  powershell -ExecutionPolicy Bypass -File scripts\install-pc.ps1
+#   Manual:   cp .env.example .env   # set POSTGRES_PASSWORD + APP_SECRET
+#             docker compose up -d --build
+#             docker compose exec -it api node --import tsx packages/db/src/init-owner.ts --if-missing
+#             # optional fictional demo data instead: docker compose exec api npm run db:seed
+#
+# Dashboard http://127.0.0.1:53000 · API 54000 · Mailpit 58025.
+# EVERY port is loopback-only: nothing here is reachable from your LAN or
+# the internet. DEMO by default: external sending OFF, Mailpit catches all
+# mail. For a VPS with a real domain use docker-compose.prod.yml instead —
+# it has no Mailpit by default, no database ports at all, and refuses to
+# start without real secrets. Do not "just open the ports" on this file.
+#
+# Image pins: major/minor tags, not digests, because a digest nobody has
+# pulled yet is a guess. After your first successful pull, record the exact
+# digests with `bash scripts/pin-images.sh` and paste them here if you want
+# bit-for-bit reproducibility. `latest` is gone except where the project
+# publishes nothing steadier (Mailpit — demo-only, loopback-only).
+name: mailnex
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }   # 50 MB per service, hard cap
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://mailnex:${POSTGRES_PASSWORD:-mailnex_local_only}@postgres:5432/mailnex
+  REDIS_URL: redis://redis:6379
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+  MAILPIT_HTTP: http://mailpit:8025
+  API_PORT: "54000"
+  API_HOST: 0.0.0.0        # inside the container; the host port is loopback
+  API_URL: http://api:54000
+  WEB_PORT: "53000"
+  TZ: ${TZ:-Asia/Dhaka}
+  NODE_ENV: production
+  SENDING_MODE: ${SENDING_MODE:-demo}
+  EXTERNAL_SENDING_ENABLED: ${EXTERNAL_SENDING_ENABLED:-false}
+  AUTH_REQUIRED: "true"
+  KILL_SWITCH: ${KILL_SWITCH:-}
+  APP_SECRET: ${APP_SECRET:-}
+  MAILBOX_ENCRYPTION_KEY: ${MAILBOX_ENCRYPTION_KEY:-}
+  AI_PROVIDER: ${AI_PROVIDER:-mock}
+  AI_API_KEY: ${AI_API_KEY:-}
+  AI_BASE_URL: ${AI_BASE_URL:-}
+  AI_MODEL: ${AI_MODEL:-}
+  AI_MODEL_BEST: ${AI_MODEL_BEST:-}
+  AI_MODEL_CHEAP: ${AI_MODEL_CHEAP:-}
+  DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  VERIFICATION_PROVIDER: ${VERIFICATION_PROVIDER:-mock}
+  VERIFICATION_API_KEY: ${VERIFICATION_API_KEY:-}
+  DEMO_WINDOW_OVERRIDE: ${DEMO_WINDOW_OVERRIDE:-false}
+  SCHEDULER_TICK: ${SCHEDULER_TICK:-on}
+  # CORS/CSRF allowlist extra origins (comma-separated). Loopback is built in.
+  WEB_ORIGIN: ${WEB_ORIGIN:-}
+  # Tracking/booking URLs must be reachable by a mail client, never the
+  # internal compose hostname. Loopback suits the demo and only the demo.
+  TRACKING_BASE_URL: ${TRACKING_BASE_URL:-http://127.0.0.1:54000}
+  WEB_BASE_URL: ${WEB_BASE_URL:-http://127.0.0.1:53000}
+  GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+  GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+  GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-}
+  GOOGLE_CALENDAR_ID: ${GOOGLE_CALENDAR_ID:-primary}
+  PAGESPEED_API_KEY: ${PAGESPEED_API_KEY:-}
+  # Wave 8 ops contract (backend reads these; see docs/DEPLOYMENT.md §8)
+  BACKUP_DIR: /app/.local/backups
+  WORKER_SUPERVISED: "true"      # restart: unless-stopped really does supervise it
+  TLS_CHECK_HOST: ${TLS_CHECK_HOST:-${APP_DOMAIN:-}}
+  PUBLIC_URL: ${WEB_BASE_URL:-}
+  OPS_DISK_PATH: /app/.local/backups
+  # Transactional (booking only, never cold): pilot/live default none =
+  # fails closed by name; smtp needs the owner's own account. See .env.example
+  TRANSACTIONAL_PROVIDER: ${TRANSACTIONAL_PROVIDER:-}
+  TRANSACTIONAL_FROM: ${TRANSACTIONAL_FROM:-}
+  TRANSACTIONAL_REPLY_TO: ${TRANSACTIONAL_REPLY_TO:-}
+  TRANSACTIONAL_SMTP_HOST: ${TRANSACTIONAL_SMTP_HOST:-}
+  TRANSACTIONAL_SMTP_PORT: "${TRANSACTIONAL_SMTP_PORT:-587}"
+  TRANSACTIONAL_SMTP_USER: ${TRANSACTIONAL_SMTP_USER:-}
+  TRANSACTIONAL_SMTP_PASSWORD: ${TRANSACTIONAL_SMTP_PASSWORD:-}
+  TRANSACTIONAL_SMTP_SECURE: ${TRANSACTIONAL_SMTP_SECURE:-}
+  # Empty = trust loopback+private only (Caddy/web/compose). See .env.example
+  TRUST_PROXY: ${TRUST_PROXY:-}
+  TRUST_CF_CONNECTING_IP: ${TRUST_CF_CONNECTING_IP:-}
+  COOKIE_SECURE: ${COOKIE_SECURE:-}
+
+# Measured 12 Dec 2026 (scripts/measure-ram.sh, warmed demo, PSS):
+# api 243-352 MB · worker 198-229 MB · web 93-121 MB · postgres ~30 MB ·
+# redis 5 MB · mailpit 25 MB. Limits are ~2x the top of that range so an import or
+# audit has room, while one runaway process cannot take the whole box down.
+# They are ceilings, not reservations. See docs/DEPLOYMENT.md §2.
+x-app-service: &app-service
+  build: .
+  image: mailnex:${MAILNEX_IMAGE_TAG:-local}
+  restart: unless-stopped
+  logging: *logging
+  read_only: true
+  tmpfs: ["/tmp:size=128m"]
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: mailnex
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-mailnex_local_only}"
+      POSTGRES_DB: mailnex
+      TZ: ${TZ:-Asia/Dhaka}
+    # Small-box tuning: the demo DB is ~100 MB on disk. shared_buffers
+    # 128 MB is plenty; max_connections 30 because three Node pools plus
+    # backups never need 100, and each idle connection costs memory.
+    command: >
+      postgres -c shared_buffers=${PG_SHARED_BUFFERS:-128MB}
+      -c max_connections=30 -c work_mem=8MB
+      -c maintenance_work_mem=64MB -c effective_cache_size=512MB
+    ports: ["127.0.0.1:55432:5432"]     # demo convenience only; prod has none
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mailnex -d mailnex"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    mem_limit: ${POSTGRES_MEM:-512m}
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+
+  redis:
+    image: redis:7.4-alpine
+    # No password in demo: loopback host port + private compose network.
+    # Prod requires one. noeviction on purpose — BullMQ jobs must fail
+    # loudly, never be silently evicted to make room.
+    command: redis-server --appendonly yes --maxmemory 128mb --maxmemory-policy noeviction
+    ports: ["127.0.0.1:56379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    mem_limit: ${REDIS_MEM:-192m}
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+
+  mailpit:
+    # DEMO ONLY. This is the catcher that makes "nothing real can send"
+    # physical rather than a promise. Never expose it: it has no login
+    # and shows every email body.
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:51025:1025", "127.0.0.1:58025:8025"]
+    volumes: [mailpitdata:/data]
+    environment: { MP_DATABASE: /data/mailpit.db, MP_DISABLE_VERSION_CHECK: "1" }
+    mem_limit: ${MAILPIT_MEM:-128m}
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true"]
+
+  api:
+    <<: *app-service
+    # Migrations on boot (forward-only, transactional per file), then the
+    # API directly under node — no npm/npx wrappers left holding memory.
+    command: sh -c "node --import tsx packages/db/src/migrate.ts && exec node --import tsx apps/api/src/index.ts"
+    environment:
+      <<: *app-env
+      NODE_OPTIONS: --max-old-space-size=${API_HEAP_MB:-448}
+    ports: ["127.0.0.1:54000:54000"]
+    volumes: [backups:/app/.local/backups]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      mailpit: { condition: service_started }
+    healthcheck:
+      # /health answers 200 even when the DB is down, so check the body.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:54000/health').then(r=>r.json()).then(j=>process.exit(j.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 40s
+    mem_limit: ${API_MEM:-640m}
+
+  worker:
+    <<: *app-service
+    command: ["node", "--import", "tsx", "apps/worker/src/index.ts"]
+    environment:
+      <<: *app-env
+      NODE_OPTIONS: --max-old-space-size=${WORKER_HEAP_MB:-448}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      api: { condition: service_started }   # api owns migrations
+    healthcheck:
+      test: ["CMD", "node", "scripts/health-worker.mjs"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
+    mem_limit: ${WORKER_MEM:-640m}
+    # Give an in-flight send/reply sync time to finish instead of SIGKILL
+    # mid-write. The gates re-check on retry either way.
+    stop_grace_period: 30s
+
+  web:
+    <<: *app-service
+    # Next was built into the image (see Dockerfile). Start is seconds.
+    command: sh -c "cd apps/web && exec node ../../node_modules/next/dist/bin/next start -H 0.0.0.0 -p 53000"
+    environment:
+      <<: *app-env
+      NODE_OPTIONS: --max-old-space-size=${WEB_HEAP_MB:-384}
+    ports: ["127.0.0.1:53000:53000"]
+    tmpfs: ["/tmp:size=128m", "/app/apps/web/.next/cache:size=128m"]
+    depends_on:
+      api: { condition: service_started }
+    healthcheck:
+      # /login is public and cheap; / would 307 and prove less.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:53000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    mem_limit: ${WEB_MEM:-512m}
+
+  # Backup timer (Stage 3): opt-in profile so a plain `up` stays lean.
+  #   docker compose --profile backup up -d backup
+  # Runs the in-app backup consumer every 5 minutes and the scheduled
+  # backup daily at BACKUP_HOUR_DHAKA (default 05:00 Dhaka). Inside the
+  # container there is no Docker, so dumps use the logical JSON backup;
+  # host cron (scripts/backup-scheduled.sh) still gets pg_dump. Pick one.
+  backup:
+    <<: *app-service
+    profiles: [backup]
+    command: ["bash", "scripts/backup-timer.sh"]
+    environment:
+      <<: *app-env
+      BACKUP_HOUR_DHAKA: "${BACKUP_HOUR_DHAKA:-5}"
+    volumes: [backups:/app/.local/backups]
+    depends_on:
+      postgres: { condition: service_healthy }
+      api: { condition: service_started }
+    mem_limit: ${BACKUP_MEM:-256m}
+
+volumes: { pgdata: {}, redisdata: {}, mailpitdata: {}, backups: {} }

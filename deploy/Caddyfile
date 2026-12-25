@@ -1,0 +1,158 @@
+# MailNex — Caddy, automatic HTTPS. This is the recommended proxy: one file,
+# certificates issued and renewed by itself, HTTP/2+3, no certbot cron to
+# forget. nginx equivalent: deploy/nginx.conf.example.
+#
+# Env (from your private .env, via docker-compose.prod.yml):
+#   APP_DOMAIN=app.your-domain.com        the dashboard + public pages
+#   TRACKING_DOMAIN=t.your-outreach.com   pixel/click host (see below)
+#   ACME_EMAIL=you@your-domain.com        Let's Encrypt expiry warnings
+#
+# ROUTING TRUTH, checked against the code (12 Dec 2026) — get this wrong and
+# tracking silently dies while the dashboard looks perfect:
+#   web (Next, 53000)  everything a human sees, and it proxies /api/* to the
+#                      API server-side (next.config.mjs rewrites)
+#   api (Fastify,54000) /t/o/<token> pixel, /t/c/<token> click, /health
+#                      — /t/* is NOT rewritten by Next, so the proxy must
+#                      send it to the API directly. That is the @tracking
+#                      handler below. It is the whole reason this file is
+#                      not three lines long.
+#
+# Headers: the app already sends a per-route CSP, nosniff, no-referrer,
+# Permissions-Policy, COOP, frame rules and noindex/no-store on token pages.
+# Caddy adds ONLY what the app cannot know (that we are really on HTTPS) and
+# must not override CSP — a second CSP header would break /book embedding.
+
+{
+	email {$ACME_EMAIL}
+	# Behind Cloudflare? Then also read docs/DEPLOYMENT.md §5 before you
+	# trust any IP in a log: you need trusted_proxies + the real-IP header,
+	# and MailNex's rate limits key on req.ip. Direct-to-VPS needs nothing.
+	servers {
+		protocols h1 h2 h3
+	}
+}
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		# One year, no preload, no includeSubDomains yet. Raise it only
+		# after HTTPS has been boring for a few weeks: HSTS is a promise
+		# browsers remember, and un-promising it is slow and painful.
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+		# The app sets its own; these are belt-and-braces for proxy errors.
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+
+	# Uploads are CSV/XLSX (base64 through JSON); the API body limit is
+	# 5 MB. 12 MB here lets the API produce its own plain-English refusal
+	# instead of Caddy's bare 413, while still refusing nonsense.
+	request_body {
+		max_size 12MB
+	}
+
+	# Tracking pixel + click: API, not web. Signed tokens, no login exists
+	# in an inbox. Never cache a pixel — a cached pixel is a fake open.
+	@tracking path /t/*
+	handle @tracking {
+		header Cache-Control "no-store, no-cache, must-revalidate, private"
+		reverse_proxy api:54000
+	}
+
+	# Health for an external uptime checker. It reveals mode + whether
+	# external sending is on, nothing about prospects. If you would rather
+	# it were private, delete this block and monitor /login instead.
+	@health path /health
+	handle @health {
+		reverse_proxy api:54000
+	}
+
+	# Everything else: Next. Login, lockout and 2FA protect the private
+	# pages; /book, /a/<token>, /u/<token>, /p/<token>, /i/<token> are
+	# public by design and token-guarded. X-Forwarded-Proto: https is set
+	# by Caddy automatically — the API uses exactly that to add `Secure`
+	# to the session cookie, which is why the API must never be reachable
+	# except through this proxy.
+	handle {
+		reverse_proxy web:53000
+	}
+
+	log {
+		output stdout
+		# Token URLs are credentials. The API masks them in its own logs;
+		# Caddy's access log would undo that, so mask here too.
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "/(a|u|p|i|t|proposal|audit|unsubscribe|invoice|manage)/[^/?]+" "/$1/[token]"
+				request>headers>Cookie delete
+				request>headers>Authorization delete
+			}
+		}
+	}
+}
+
+# ---------------------------------------------------------------------------
+# TRACKING HOST — strongly recommended before real volume, off until you
+# own the subdomain. scripts/install-vps.sh --tracking-domain uncomments
+# this block for you (it strips the leading "#| ").
+#
+# Why separate: the hostname in every pixel and click link is the one your
+# prospects' mail scanners, blocklists and curious recipients see. It should
+# be a subdomain of the OUTREACH domain (alignment helps deliverability),
+# it should not be the dashboard, and if it ever gets a bad reputation you
+# can retire it without moving your login. It serves /t/* and the one-click
+# unsubscribe endpoint, and 404s everything else — no login page to find.
+#
+#TRACKING-BEGIN
+#| {$TRACKING_DOMAIN} {
+#| 	header {
+#| 		Strict-Transport-Security "max-age=31536000"
+#| 		-Server
+#| 		X-Content-Type-Options "nosniff"
+#| 		Referrer-Policy "no-referrer"
+#| 		X-Robots-Tag "noindex, nofollow"
+#| 		Cache-Control "no-store, no-cache, must-revalidate, private"
+#| 	}
+#| 	@mail path /t/* /api/public/unsubscribe/*
+#| 	handle @mail {
+#| 		reverse_proxy api:54000
+#| 	}
+#| 	handle {
+#| 		respond "Not found" 404
+#| 	}
+#| 	log {
+#| 		output stdout
+#| 		format filter {
+#| 			wrap json
+#| 			fields {
+#| 				request>uri regexp "/(t|unsubscribe)/[^/?]+" "/$1/[token]"
+#| 				request>headers>Cookie delete
+#| 			}
+#| 		}
+#| 	}
+#| }
+#TRACKING-END
+
+# ---------------------------------------------------------------------------
+# OPTIONAL: a public-only host (go.your-domain.com) so prospect-facing links
+# never share a hostname with your login. Uncomment, set WEB_BASE_URL to it,
+# and keep APP_DOMAIN for yourself. The allowlist must include Next's assets
+# and the public API calls those pages make, or the pages render naked:
+#
+# go.your-domain.com {
+# 	encode zstd gzip
+# 	header {
+# 		Strict-Transport-Security "max-age=31536000"
+# 		-Server
+# 	}
+# 	@public path /book* /a/* /u/* /p/* /i/* /api/public/* /api/booking/* /_next/* /brand/* /favicon* /icon* /manifest* /robots.txt
+# 	handle @public { reverse_proxy web:53000 }
+# 	handle { respond "Not found" 404 }
+# }
+#
+# Honest note: this is tidiness, not a security boundary. The dashboard is
+# still on the internet at APP_DOMAIN, protected by password + lockout +
+# 2FA. Turn 2FA on before either host exists.
